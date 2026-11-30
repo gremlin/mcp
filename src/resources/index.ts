@@ -19,7 +19,7 @@ interface ResourceItem {
  * @param api - The Gremlin API client
  */
 export function registerResources(server: McpServer, api: GremlinApi) {
-  server.resource(
+  server.registerResource(
     "teams",
     new ResourceTemplate("gremlin://team/{teamId}", {
       list: async () => {
@@ -40,6 +40,7 @@ export function registerResources(server: McpServer, api: GremlinApi) {
         return { resources };
       }
     }),
+    {},
     async (_uri: URL, variables: Record<string, string | string[]>) => {
       const teamId = Array.isArray(variables.teamId) ? variables.teamId[0] : variables.teamId;
 
@@ -59,7 +60,7 @@ export function registerResources(server: McpServer, api: GremlinApi) {
   );
 
   // Register RMService resource
-  server.resource(
+  server.registerResource(
     "services",
     new ResourceTemplate("gremlin://service/{teamId}/{serviceId}", {
 
@@ -88,6 +89,7 @@ export function registerResources(server: McpServer, api: GremlinApi) {
         return { resources  };
       }
     }),
+    {},
     async (_uri: URL, variables: Record<string, string | string[]>) => {
       const serviceId = Array.isArray(variables.serviceId) ? variables.serviceId[0] : variables.serviceId;
       const teamId = Array.isArray(variables.teamId) ? variables.teamId[0] : variables.teamId;
