@@ -1,0 +1,1474 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`client-visible MCP surface > after initialize > answers a _RUN endpoint from a client without elicitation the same way 1`] = `
+{
+  "id": "<request id>",
+  "jsonrpc": "2.0",
+  "result": {
+    "content": [
+      {
+        "text": "Cannot confirm execution of POST /reliability-tests/{id}/runs: the MCP client does not support interactive prompts (elicitation). This endpoint requires the RELIABILITY_TESTS_RUN privilege(s). Pass confirmExecution: true to bypass the prompt and proceed directly. (Client does not support form elicitation.)",
+        "type": "text",
+      },
+    ],
+    "isError": true,
+    "structuredContent": {
+      "isInputError": true,
+    },
+  },
+}
+`;
+
+exports[`client-visible MCP surface > after initialize > answers a _RUN endpoint with confirmExecution the same way 1`] = `
+{
+  "id": "<request id>",
+  "jsonrpc": "2.0",
+  "result": {
+    "content": [
+      {
+        "text": "{
+  "runId": "run-1"
+}",
+        "type": "text",
+      },
+    ],
+  },
+}
+`;
+
+exports[`client-visible MCP surface > after initialize > answers a Gremlin API error the same way 1`] = `
+{
+  "id": "<request id>",
+  "jsonrpc": "2.0",
+  "result": {
+    "content": [
+      {
+        "text": "Failed to fetch team: No team found for missing",
+        "type": "text",
+      },
+    ],
+    "isError": true,
+    "structuredContent": {
+      "isInputError": true,
+      "statusCode": 404,
+    },
+  },
+}
+`;
+
+exports[`client-visible MCP surface > after initialize > answers a missing argument the same way 1`] = `
+{
+  "id": "<request id>",
+  "jsonrpc": "2.0",
+  "result": {
+    "content": [
+      {
+        "text": "MCP error -32602: Input validation error: Invalid arguments for tool get_team: Invalid input: expected string, received undefined at teamId",
+        "type": "text",
+      },
+    ],
+    "isError": true,
+  },
+}
+`;
+
+exports[`client-visible MCP surface > after initialize > answers a tool call with an unknown argument the same way 1`] = `
+{
+  "id": "<request id>",
+  "jsonrpc": "2.0",
+  "result": {
+    "content": [
+      {
+        "text": "{
+  "identifier": "team-1",
+  "name": "Alpha",
+  "company_id": "co-1",
+  "production": true,
+  "created_at": "2026-01-01"
+}",
+        "type": "text",
+      },
+    ],
+  },
+}
+`;
+
+exports[`client-visible MCP surface > after initialize > answers a tool result the same way 1`] = `
+{
+  "id": "<request id>",
+  "jsonrpc": "2.0",
+  "result": {
+    "content": [
+      {
+        "text": "{
+  "identifier": "team-1",
+  "name": "Alpha",
+  "company_id": "co-1",
+  "production": true,
+  "created_at": "2026-01-01"
+}",
+        "type": "text",
+      },
+    ],
+  },
+}
+`;
+
+exports[`client-visible MCP surface > after initialize > answers a tool with no arguments field the same way 1`] = `
+{
+  "id": "<request id>",
+  "jsonrpc": "2.0",
+  "result": {
+    "content": [
+      {
+        "text": "[
+  {
+    "identifier": "team-1",
+    "name": "Alpha",
+    "production": true,
+    "created_at": "2026-01-01"
+  }
+]",
+        "type": "text",
+      },
+    ],
+  },
+}
+`;
+
+exports[`client-visible MCP surface > after initialize > answers a wrongly typed argument the same way 1`] = `
+{
+  "id": "<request id>",
+  "jsonrpc": "2.0",
+  "result": {
+    "content": [
+      {
+        "text": "MCP error -32602: Input validation error: Invalid arguments for tool get_team: Invalid input: expected string, received number at teamId",
+        "type": "text",
+      },
+    ],
+    "isError": true,
+  },
+}
+`;
+
+exports[`client-visible MCP surface > after initialize > answers an unknown method the same way 1`] = `
+{
+  "error": {
+    "code": -32601,
+    "message": "Method not found",
+  },
+  "id": "<request id>",
+  "jsonrpc": "2.0",
+}
+`;
+
+exports[`client-visible MCP surface > after initialize > answers an unknown tool the same way 1`] = `
+{
+  "id": "<request id>",
+  "jsonrpc": "2.0",
+  "result": {
+    "content": [
+      {
+        "text": "MCP error -32602: Tool no_such_tool not found",
+        "type": "text",
+      },
+    ],
+    "isError": true,
+  },
+}
+`;
+
+exports[`client-visible MCP surface > after initialize > answers ping the same way 1`] = `
+{
+  "id": "<request id>",
+  "jsonrpc": "2.0",
+  "result": {},
+}
+`;
+
+exports[`client-visible MCP surface > after initialize > answers resources/list the same way 1`] = `
+{
+  "id": "<request id>",
+  "jsonrpc": "2.0",
+  "result": {
+    "resources": [
+      {
+        "companyId": "co-1",
+        "name": "Alpha",
+        "production": true,
+        "uri": "gremlin://team/team-1",
+      },
+      {
+        "name": "checkout",
+        "targets": "host",
+        "uri": "gremlin://service/team-1/svc-1",
+      },
+    ],
+  },
+}
+`;
+
+exports[`client-visible MCP surface > after initialize > answers resources/read of a service the same way 1`] = `
+{
+  "id": "<request id>",
+  "jsonrpc": "2.0",
+  "result": {
+    "contents": [
+      {
+        "mimeType": "application/json",
+        "text": "{
+  "items": [
+    {
+      "serviceId": "svc-1",
+      "teamId": "team-1",
+      "name": "checkout",
+      "targetingStrategy": "host"
+    }
+  ]
+}",
+        "uri": "gremlin://service/team-1/svc-1",
+      },
+    ],
+  },
+}
+`;
+
+exports[`client-visible MCP surface > after initialize > answers resources/read of a team the same way 1`] = `
+{
+  "id": "<request id>",
+  "jsonrpc": "2.0",
+  "result": {
+    "contents": [
+      {
+        "mimeType": "application/json",
+        "text": "{
+  "identifier": "team-1",
+  "name": "Alpha",
+  "company_id": "co-1",
+  "production": true,
+  "created_at": "2026-01-01"
+}",
+        "uri": "gremlin://team/team-1",
+      },
+    ],
+  },
+}
+`;
+
+exports[`client-visible MCP surface > after initialize > answers resources/read of an unknown URI the same way 1`] = `
+{
+  "error": {
+    "code": -32602,
+    "message": "MCP error -32602: Resource gremlin://nothing/here not found",
+  },
+  "id": "<request id>",
+  "jsonrpc": "2.0",
+}
+`;
+
+exports[`client-visible MCP surface > after initialize > answers resources/read that the API fails the same way 1`] = `
+{
+  "error": {
+    "code": -32603,
+    "message": "Failed to get team: No team found for missing",
+  },
+  "id": "<request id>",
+  "jsonrpc": "2.0",
+}
+`;
+
+exports[`client-visible MCP surface > after initialize > answers resources/templates/list the same way 1`] = `
+{
+  "id": "<request id>",
+  "jsonrpc": "2.0",
+  "result": {
+    "resourceTemplates": [
+      {
+        "name": "teams",
+        "uriTemplate": "gremlin://team/{teamId}",
+      },
+      {
+        "name": "services",
+        "uriTemplate": "gremlin://service/{teamId}/{serviceId}",
+      },
+    ],
+  },
+}
+`;
+
+exports[`client-visible MCP surface > after initialize > answers tools/list the same way 1`] = `
+{
+  "id": "<request id>",
+  "jsonrpc": "2.0",
+  "result": {
+    "tools": [
+      {
+        "annotations": {
+          "readOnlyHint": true,
+          "title": "List Services",
+        },
+        "description": "Lists available reliability management services (RM Services for short). Returns service names, descriptions, score, and targeting information.",
+        "execution": {
+          "taskSupport": "forbidden",
+        },
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "properties": {},
+          "type": "object",
+        },
+        "name": "list_services",
+        "title": "List Services",
+      },
+      {
+        "annotations": {
+          "readOnlyHint": true,
+          "title": "Get Service Dependencies",
+        },
+        "description": "Retrieves the service dependencies for a specific service.",
+        "execution": {
+          "taskSupport": "forbidden",
+        },
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "properties": {
+            "serviceId": {
+              "description": "The ID of the service to retrieve the dependencies for",
+              "type": "string",
+            },
+            "teamId": {
+              "description": "The ID of the team that owns the service.",
+              "type": "string",
+            },
+          },
+          "required": [
+            "teamId",
+            "serviceId",
+          ],
+          "type": "object",
+        },
+        "name": "get_service_dependencies",
+        "title": "Get Service Dependencies",
+      },
+      {
+        "annotations": {
+          "readOnlyHint": true,
+          "title": "Get Service Status Checks",
+        },
+        "description": "Retrieves the status checks for a specific service.",
+        "execution": {
+          "taskSupport": "forbidden",
+        },
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "properties": {
+            "serviceId": {
+              "description": "The ID of the service to retrieve status checks for.",
+              "type": "string",
+            },
+            "teamId": {
+              "description": "The ID of the team that owns the service.",
+              "type": "string",
+            },
+          },
+          "required": [
+            "teamId",
+            "serviceId",
+          ],
+          "type": "object",
+        },
+        "name": "get_service_status_checks",
+        "title": "Get Service Status Checks",
+      },
+      {
+        "annotations": {
+          "readOnlyHint": true,
+          "title": "List Service Risks",
+        },
+        "description": "Lists the risks associated with a specific service.",
+        "execution": {
+          "taskSupport": "forbidden",
+        },
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "properties": {
+            "serviceId": {
+              "description": "The ID of the service to retrieve risks for.",
+              "type": "string",
+            },
+            "teamId": {
+              "description": "The ID of the team that owns the service.",
+              "type": "string",
+            },
+          },
+          "required": [
+            "teamId",
+            "serviceId",
+          ],
+          "type": "object",
+        },
+        "name": "list_service_risks",
+        "title": "List Service Risks",
+      },
+      {
+        "annotations": {
+          "readOnlyHint": true,
+          "title": "Get Reliability Report",
+        },
+        "description": "Retrieves the reliability report for a specific service.",
+        "execution": {
+          "taskSupport": "forbidden",
+        },
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "properties": {
+            "date": {
+              "description": "The date for which to retrieve the reliability report, in YYYY-MM-DD format. Defaults to today.",
+              "type": "string",
+            },
+            "serviceId": {
+              "description": "The ID of the service to retrieve the reliability report.",
+              "type": "string",
+            },
+            "teamId": {
+              "description": "The ID of the team that owns the service.",
+              "type": "string",
+            },
+          },
+          "required": [
+            "teamId",
+            "serviceId",
+          ],
+          "type": "object",
+        },
+        "name": "get_reliability_report",
+        "title": "Get Reliability Report",
+      },
+      {
+        "annotations": {
+          "readOnlyHint": true,
+          "title": "Get Reliability Experiments",
+        },
+        "description": "Retrieves recent reliability experiment for a specific service.",
+        "execution": {
+          "taskSupport": "forbidden",
+        },
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "properties": {
+            "dependencyId": {
+              "description": "The ID of the dependency to retrieve the reliability experiment for, if applicable.",
+              "type": "string",
+            },
+            "includeScenarioRun": {
+              "description": "Include the full scenario run graph data. Defaults to false. Only set to true when you need detailed step-by-step execution data.",
+              "type": "boolean",
+            },
+            "limit": {
+              "description": "The maximum number of results to return. Defaults to 100.",
+              "type": "number",
+            },
+            "serviceId": {
+              "description": "The ID of the service to retrieve the reliability experiment.",
+              "type": "string",
+            },
+            "teamId": {
+              "description": "The ID of the team that owns the service.",
+              "type": "string",
+            },
+            "testId": {
+              "description": "The ID of the reliability test to retrieve the experiment for, if applicable.",
+              "type": "string",
+            },
+          },
+          "required": [
+            "teamId",
+            "serviceId",
+          ],
+          "type": "object",
+        },
+        "name": "get_reliability_experiments",
+        "title": "Get Reliability Experiments",
+      },
+      {
+        "annotations": {
+          "readOnlyHint": true,
+          "title": "Get Recent Reliability Tests",
+        },
+        "description": "Retrieves recent reliability tests for a given team.",
+        "execution": {
+          "taskSupport": "forbidden",
+        },
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "properties": {
+            "pageSize": {
+              "description": "The maximum number of results to return. Defaults to 5.",
+              "type": "number",
+            },
+            "pageToken": {
+              "description": "The token for pagination, if applicable.",
+              "type": "string",
+            },
+            "teamId": {
+              "description": "The ID of the team that owns the service.",
+              "type": "string",
+            },
+          },
+          "required": [
+            "teamId",
+          ],
+          "type": "object",
+        },
+        "name": "get_recent_reliability_tests",
+        "title": "Get Recent Reliability Tests",
+      },
+      {
+        "annotations": {
+          "readOnlyHint": true,
+          "title": "Get Current Test Suite",
+        },
+        "description": "Retrieves the current test suite for a specific team. Or all if no team is specified.",
+        "execution": {
+          "taskSupport": "forbidden",
+        },
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "properties": {
+            "teamId": {
+              "description": "The ID of the team you're examining the current test suite for.",
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+        "name": "get_current_test_suite",
+        "title": "Get Current Test Suite",
+      },
+      {
+        "annotations": {
+          "destructiveHint": true,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": false,
+          "title": "Run Reliability Test",
+        },
+        "description": "Run a reliability test for a service. Use get_reliability_report to discover valid reliabilityTestId, dependencyId, and failureFlagName values for a service. You can also extract these parameters from a previous reliability test run (via get_reliability_experiments) to rerun a test. Requires the SERVICES_RUN privilege. This call may fail with HTTP 400 if a test is already running or scheduled for the service. When this happens, use get_pending_test_runs to see what is queued and wait for it to finish before retrying.",
+        "execution": {
+          "taskSupport": "forbidden",
+        },
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "properties": {
+            "dependencyId": {
+              "description": "The ID of the dependency to target, if the test is a dependency test. Found in the reliability report's policyStates.",
+              "type": "string",
+            },
+            "failureFlagName": {
+              "description": "The name of the failure flag to target, if the test uses failure flags. Found in the reliability report's policyStates.",
+              "type": "string",
+            },
+            "includeScenarioRun": {
+              "description": "Include the full scenario run graph data. Defaults to false. Only set to true when you need detailed step-by-step execution data.",
+              "type": "boolean",
+            },
+            "reliabilityTestId": {
+              "description": "The ID of the reliability test to run. Found in the reliability report's policyStates as 'reliabilityTestId'.",
+              "type": "string",
+            },
+            "serviceId": {
+              "description": "The ID of the service to run the reliability test against.",
+              "type": "string",
+            },
+            "teamId": {
+              "description": "The ID of the team that owns the service.",
+              "type": "string",
+            },
+          },
+          "required": [
+            "teamId",
+            "serviceId",
+            "reliabilityTestId",
+          ],
+          "type": "object",
+        },
+        "name": "run_reliability_test",
+        "title": "Run Reliability Test",
+      },
+      {
+        "annotations": {
+          "readOnlyHint": true,
+          "title": "Get Pending Test Runs",
+        },
+        "description": "Get pending reliability test runs for a service, ordered by expected trigger time. Shows tests queued via schedule, Run All, or manual trigger that have not yet started. Use this to check whether a test is already queued before calling run_reliability_test, or to understand why run_reliability_test returned a 400 error.",
+        "execution": {
+          "taskSupport": "forbidden",
+        },
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "properties": {
+            "serviceId": {
+              "description": "The ID of the service to check for pending test runs.",
+              "type": "string",
+            },
+            "teamId": {
+              "description": "The ID of the team that owns the service.",
+              "type": "string",
+            },
+          },
+          "required": [
+            "teamId",
+            "serviceId",
+          ],
+          "type": "object",
+        },
+        "name": "get_pending_test_runs",
+        "title": "Get Pending Test Runs",
+      },
+      {
+        "annotations": {
+          "readOnlyHint": true,
+          "title": "List Teams",
+        },
+        "description": "Lists all teams you have access to. Returns a summary per team (identifier, name, production, created_at). Use get_team for a team's full details.",
+        "execution": {
+          "taskSupport": "forbidden",
+        },
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "properties": {},
+          "type": "object",
+        },
+        "name": "list_teams",
+        "title": "List Teams",
+      },
+      {
+        "annotations": {
+          "readOnlyHint": true,
+          "title": "Get Team",
+        },
+        "description": "Fetches the full details of a single team, including its state, preferences, client versions, and certificate metadata.",
+        "execution": {
+          "taskSupport": "forbidden",
+        },
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "properties": {
+            "teamId": {
+              "description": "The team identifier. Use the list_teams tool to find available teams and match by name or ID.",
+              "type": "string",
+            },
+          },
+          "required": [
+            "teamId",
+          ],
+          "type": "object",
+        },
+        "name": "get_team",
+        "title": "Get Team",
+      },
+      {
+        "annotations": {
+          "readOnlyHint": true,
+          "title": "Get Pricing Report",
+        },
+        "description": "Fetches the pricing usage report for the company over a specified date range. Returns usage broken down by tracking period including active agents, targetable applications, and unique targets by type (host, container, application).",
+        "execution": {
+          "taskSupport": "forbidden",
+        },
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "properties": {
+            "endDate": {
+              "description": "End date (yyyy-mm-dd) for the pricing usage. Should be within the current contract duration.",
+              "type": "string",
+            },
+            "startDate": {
+              "description": "Start date (yyyy-mm-dd) for the pricing usage. Should be within the current contract duration.",
+              "type": "string",
+            },
+            "trackingPeriod": {
+              "description": "Tracking period for the pricing usage. Defaults to the currently configured period for the company's plan.",
+              "enum": [
+                "Daily",
+                "Weekly",
+                "Monthly",
+              ],
+              "type": "string",
+            },
+          },
+          "required": [
+            "startDate",
+            "endDate",
+          ],
+          "type": "object",
+        },
+        "name": "get_pricing_report",
+        "title": "Get Pricing Report",
+      },
+      {
+        "annotations": {
+          "readOnlyHint": true,
+          "title": "Get Agent Summary",
+        },
+        "description": "Loads the client (agent) summary for a team over a specified time period. Shows agent activity and status. Requires a teamId, use the list_teams tool first to find available teams.",
+        "execution": {
+          "taskSupport": "forbidden",
+        },
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "properties": {
+            "end": {
+              "description": "End date (yyyy-mm-dd) for the report.",
+              "type": "string",
+            },
+            "period": {
+              "description": "Aggregation period for the report: MONTHS, WEEKS, or DAYS.",
+              "enum": [
+                "MONTHS",
+                "WEEKS",
+                "DAYS",
+              ],
+              "type": "string",
+            },
+            "start": {
+              "description": "Start date (yyyy-mm-dd) for the report.",
+              "type": "string",
+            },
+            "teamId": {
+              "description": "The team identifier. Use the list_teams tool to find available teams and match by name or ID.",
+              "type": "string",
+            },
+          },
+          "required": [
+            "teamId",
+            "start",
+            "end",
+            "period",
+          ],
+          "type": "object",
+        },
+        "name": "get_client_summary",
+        "title": "Get Agent Summary",
+      },
+      {
+        "annotations": {
+          "readOnlyHint": true,
+          "title": "Get Experiment Summary",
+        },
+        "description": "Loads the attack summary for a team over a specified time period. Shows attack activity and results. Requires a teamId, use the list_teams tool first to find available teams.",
+        "execution": {
+          "taskSupport": "forbidden",
+        },
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "properties": {
+            "end": {
+              "description": "End date (yyyy-mm-dd) for the report.",
+              "type": "string",
+            },
+            "period": {
+              "description": "Aggregation period for the report: MONTHS, WEEKS, or DAYS.",
+              "enum": [
+                "MONTHS",
+                "WEEKS",
+                "DAYS",
+              ],
+              "type": "string",
+            },
+            "start": {
+              "description": "Start date (yyyy-mm-dd) for the report.",
+              "type": "string",
+            },
+            "teamId": {
+              "description": "The team identifier. Use the list_teams tool to find available teams and match by name or ID.",
+              "type": "string",
+            },
+          },
+          "required": [
+            "teamId",
+            "start",
+            "end",
+            "period",
+          ],
+          "type": "object",
+        },
+        "name": "get_attack_summary",
+        "title": "Get Experiment Summary",
+      },
+      {
+        "annotations": {
+          "readOnlyHint": true,
+          "title": "Get Container",
+        },
+        "description": "Fetches a single container by its ID — a quick point lookup, not a search. Returns the container's id, clientId, name, and labels.",
+        "execution": {
+          "taskSupport": "forbidden",
+        },
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "properties": {
+            "containerId": {
+              "description": "The ID of the container to look up.",
+              "type": "string",
+            },
+            "teamId": {
+              "description": "The team identifier. Use the list_teams tool to find available teams and match by name or ID.",
+              "type": "string",
+            },
+          },
+          "required": [
+            "teamId",
+            "containerId",
+          ],
+          "type": "object",
+        },
+        "name": "get_container",
+        "title": "Get Container",
+      },
+      {
+        "annotations": {
+          "readOnlyHint": true,
+          "title": "Match Containers",
+        },
+        "description": "Previews which of the team's containers a targeting selector would match, using the same matching logic a real Service's targeting strategy uses — so this shows exactly what a Service would target, without creating one. Exactly one of isAll, ids, or multiSelectLabels must be set: isAll matches every container for the team; ids matches containers whose id is in the given list; multiSelectLabels matches by label, where each key maps to a list of acceptable values (keys are combined with AND, values within a key with OR). Use list_container_label_keys first to discover valid label keys for multiSelectLabels. Returns matchedContainers plus totalContainerCount (the full team container count, so you can report e.g. "12 of 340 matched").",
+        "execution": {
+          "taskSupport": "forbidden",
+        },
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "properties": {
+            "ids": {
+              "description": "Match containers whose id is in this list. Mutually exclusive with isAll and multiSelectLabels.",
+              "items": {
+                "type": "string",
+              },
+              "type": "array",
+            },
+            "isAll": {
+              "description": "Match every container for the team. Mutually exclusive with ids and multiSelectLabels.",
+              "type": "boolean",
+            },
+            "multiSelectLabels": {
+              "additionalProperties": {
+                "items": {
+                  "type": "string",
+                },
+                "type": "array",
+              },
+              "description": "Match containers by label: each key maps to a list of acceptable values for that key. A container matches only if every key is present with one of the listed values (keys combined with AND, values within a key combined with OR). Mutually exclusive with isAll and ids.",
+              "propertyNames": {
+                "type": "string",
+              },
+              "type": "object",
+            },
+            "teamId": {
+              "description": "The team identifier. Use the list_teams tool to find available teams and match by name or ID.",
+              "type": "string",
+            },
+          },
+          "required": [
+            "teamId",
+          ],
+          "type": "object",
+        },
+        "name": "match_containers",
+        "title": "Match Containers",
+      },
+      {
+        "annotations": {
+          "readOnlyHint": true,
+          "title": "List Container Label Keys",
+        },
+        "description": "Lists the distinct label keys observed across all of the team's containers (keys only — no values or counts). Use this to discover what label keys are available before building a multiSelectLabels selector for match_containers.",
+        "execution": {
+          "taskSupport": "forbidden",
+        },
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "properties": {
+            "teamId": {
+              "description": "The team identifier. Use the list_teams tool to find available teams and match by name or ID.",
+              "type": "string",
+            },
+          },
+          "required": [
+            "teamId",
+          ],
+          "type": "object",
+        },
+        "name": "list_container_label_keys",
+        "title": "List Container Label Keys",
+      },
+      {
+        "annotations": {
+          "readOnlyHint": true,
+          "title": "Search Gremlin API",
+        },
+        "description": "Search the Gremlin OpenAPI spec to discover available API endpoints. Returns matching endpoints with their method, path, parameters, and request body schema. Each result also includes a \`responses\` summary (status code → response content-types, e.g. {"202": {"content": {"text/plain": {}}}}) so you know in advance whether the API tools will return JSON or plain text for that endpoint. Use this before read_gremlin_api, create_gremlin_api, update_gremlin_api or delete_gremlin_api to find the correct path and parameter names. Paths use OpenAPI template syntax (e.g. /reliability-tests/{reliabilityTestId}/runs) — pass them directly to the API tools.",
+        "execution": {
+          "taskSupport": "forbidden",
+        },
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "properties": {
+            "limit": {
+              "description": "Maximum number of results to return. Defaults to 10.",
+              "maximum": 50,
+              "minimum": 1,
+              "type": "integer",
+            },
+            "query": {
+              "description": "Text to search for in endpoint paths, summaries, operationIds, tags, and descriptions.",
+              "type": "string",
+            },
+            "tag": {
+              "description": "Filter results to endpoints with this tag (partial match, case-insensitive).",
+              "type": "string",
+            },
+          },
+          "required": [
+            "query",
+          ],
+          "type": "object",
+        },
+        "name": "search_gremlin_api",
+        "title": "Search Gremlin API",
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": true,
+          "title": "Read Gremlin API",
+        },
+        "description": "Read any Gremlin API endpoint with a GET request. Use search_gremlin_api first to discover the correct path and parameter names. The path should use OpenAPI template syntax for path parameters (e.g. /reliability-tests/{reliabilityTestId}/runs) — they are substituted automatically. This tool cannot change anything; use create_gremlin_api, update_gremlin_api or delete_gremlin_api for writes. On success (2xx), returns { status, contentType, isJsonBody, body }. \`body\` is the parsed JSON when isJsonBody is true; otherwise it is the raw response text (e.g. a bare-text ID). isJsonBody: false on a 2xx response is a normal, successful result — not an error, even when the response is labeled JSON but fails to parse; the raw text is returned instead. Only a 4xx/5xx response or a network-level failure calling the API is reported as a tool error, not in this envelope.",
+        "execution": {
+          "taskSupport": "forbidden",
+        },
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "properties": {
+            "path": {
+              "description": "API path as shown in the OpenAPI spec, e.g. /reliability-tests/{reliabilityTestId}/runs. Leading slash is optional.",
+              "type": "string",
+            },
+            "pathParams": {
+              "additionalProperties": {
+                "type": "string",
+              },
+              "description": "Values to substitute into path template variables, e.g. { reliabilityTestId: 'abc123' }.",
+              "propertyNames": {
+                "type": "string",
+              },
+              "type": "object",
+            },
+            "queryParams": {
+              "additionalProperties": {
+                "type": "string",
+              },
+              "description": "Query string parameters, e.g. { teamId: 'my-team' }.",
+              "propertyNames": {
+                "type": "string",
+              },
+              "type": "object",
+            },
+          },
+          "required": [
+            "path",
+          ],
+          "type": "object",
+        },
+        "name": "read_gremlin_api",
+        "title": "Read Gremlin API",
+      },
+      {
+        "annotations": {
+          "destructiveHint": true,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": false,
+          "title": "Create Gremlin Resource or Run Experiment",
+        },
+        "description": "Send a POST request to a Gremlin API endpoint, to create a resource or start a run. Use search_gremlin_api first to discover the correct path, parameter names and body schema. WARNING: This tool can trigger real chaos experiments against live systems. Verify the endpoint and parameters carefully. On success (2xx), returns { status, contentType, isJsonBody, body }. \`body\` is the parsed JSON when isJsonBody is true; otherwise it is the raw response text (e.g. a bare-text ID). isJsonBody: false on a 2xx response is a normal, successful result — not an error, even when the response is labeled JSON but fails to parse; the raw text is returned instead. Only a 4xx/5xx response or a network-level failure calling the API is reported as a tool error, not in this envelope.",
+        "execution": {
+          "taskSupport": "forbidden",
+        },
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "properties": {
+            "body": {
+              "additionalProperties": {},
+              "description": "Request body for the POST request.",
+              "propertyNames": {
+                "type": "string",
+              },
+              "type": "object",
+            },
+            "confirmExecution": {
+              "description": "Set to true only when your MCP client does not support interactive prompts (elicitation). This skips the extra confirmation for endpoints that can trigger live experiments; it is not a substitute for asking the user. Verify the endpoint and parameters first.",
+              "type": "boolean",
+            },
+            "path": {
+              "description": "API path as shown in the OpenAPI spec, e.g. /reliability-tests/{reliabilityTestId}/runs. Leading slash is optional.",
+              "type": "string",
+            },
+            "pathParams": {
+              "additionalProperties": {
+                "type": "string",
+              },
+              "description": "Values to substitute into path template variables, e.g. { reliabilityTestId: 'abc123' }.",
+              "propertyNames": {
+                "type": "string",
+              },
+              "type": "object",
+            },
+            "queryParams": {
+              "additionalProperties": {
+                "type": "string",
+              },
+              "description": "Query string parameters, e.g. { teamId: 'my-team' }.",
+              "propertyNames": {
+                "type": "string",
+              },
+              "type": "object",
+            },
+          },
+          "required": [
+            "path",
+          ],
+          "type": "object",
+        },
+        "name": "create_gremlin_api",
+        "title": "Create Gremlin Resource or Run Experiment",
+      },
+      {
+        "annotations": {
+          "destructiveHint": true,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": false,
+          "title": "Update Gremlin Resource",
+        },
+        "description": "Modify an existing Gremlin resource with a PUT or PATCH request. Use PUT to replace a resource and PATCH to change part of one; search_gremlin_api shows which an endpoint accepts. Use search_gremlin_api first to discover the correct path, parameter names and body schema. On success (2xx), returns { status, contentType, isJsonBody, body }. \`body\` is the parsed JSON when isJsonBody is true; otherwise it is the raw response text (e.g. a bare-text ID). isJsonBody: false on a 2xx response is a normal, successful result — not an error, even when the response is labeled JSON but fails to parse; the raw text is returned instead. Only a 4xx/5xx response or a network-level failure calling the API is reported as a tool error, not in this envelope.",
+        "execution": {
+          "taskSupport": "forbidden",
+        },
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "properties": {
+            "body": {
+              "additionalProperties": {},
+              "description": "Request body for the update.",
+              "propertyNames": {
+                "type": "string",
+              },
+              "type": "object",
+            },
+            "confirmExecution": {
+              "description": "Set to true only when your MCP client does not support interactive prompts (elicitation). This skips the extra confirmation for endpoints that can trigger live experiments; it is not a substitute for asking the user. Verify the endpoint and parameters first.",
+              "type": "boolean",
+            },
+            "method": {
+              "description": "PUT to replace the resource, PATCH to change part of it.",
+              "enum": [
+                "PUT",
+                "PATCH",
+              ],
+              "type": "string",
+            },
+            "path": {
+              "description": "API path as shown in the OpenAPI spec, e.g. /reliability-tests/{reliabilityTestId}/runs. Leading slash is optional.",
+              "type": "string",
+            },
+            "pathParams": {
+              "additionalProperties": {
+                "type": "string",
+              },
+              "description": "Values to substitute into path template variables, e.g. { reliabilityTestId: 'abc123' }.",
+              "propertyNames": {
+                "type": "string",
+              },
+              "type": "object",
+            },
+            "queryParams": {
+              "additionalProperties": {
+                "type": "string",
+              },
+              "description": "Query string parameters, e.g. { teamId: 'my-team' }.",
+              "propertyNames": {
+                "type": "string",
+              },
+              "type": "object",
+            },
+          },
+          "required": [
+            "path",
+            "method",
+          ],
+          "type": "object",
+        },
+        "name": "update_gremlin_api",
+        "title": "Update Gremlin Resource",
+      },
+      {
+        "annotations": {
+          "destructiveHint": true,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false,
+          "title": "Delete Gremlin Resource",
+        },
+        "description": "Delete a Gremlin resource, or halt a running experiment, with a DELETE request. Use search_gremlin_api first to discover the correct path and parameter names. On success (2xx), returns { status, contentType, isJsonBody, body }. \`body\` is the parsed JSON when isJsonBody is true; otherwise it is the raw response text (e.g. a bare-text ID). isJsonBody: false on a 2xx response is a normal, successful result — not an error, even when the response is labeled JSON but fails to parse; the raw text is returned instead. Only a 4xx/5xx response or a network-level failure calling the API is reported as a tool error, not in this envelope.",
+        "execution": {
+          "taskSupport": "forbidden",
+        },
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "properties": {
+            "confirmExecution": {
+              "description": "Set to true only when your MCP client does not support interactive prompts (elicitation). This skips the extra confirmation for endpoints that can trigger live experiments; it is not a substitute for asking the user. Verify the endpoint and parameters first.",
+              "type": "boolean",
+            },
+            "path": {
+              "description": "API path as shown in the OpenAPI spec, e.g. /reliability-tests/{reliabilityTestId}/runs. Leading slash is optional.",
+              "type": "string",
+            },
+            "pathParams": {
+              "additionalProperties": {
+                "type": "string",
+              },
+              "description": "Values to substitute into path template variables, e.g. { reliabilityTestId: 'abc123' }.",
+              "propertyNames": {
+                "type": "string",
+              },
+              "type": "object",
+            },
+            "queryParams": {
+              "additionalProperties": {
+                "type": "string",
+              },
+              "description": "Query string parameters, e.g. { teamId: 'my-team' }.",
+              "propertyNames": {
+                "type": "string",
+              },
+              "type": "object",
+            },
+          },
+          "required": [
+            "path",
+          ],
+          "type": "object",
+        },
+        "name": "delete_gremlin_api",
+        "title": "Delete Gremlin Resource",
+      },
+    ],
+  },
+}
+`;
+
+exports[`client-visible MCP surface > asks for confirmation of a _RUN endpoint and answers the same way when the client accepts 1`] = `
+[
+  {
+    "id": 0,
+    "jsonrpc": "2.0",
+    "method": "elicitation/create",
+    "params": {
+      "message": "This endpoint requires the RELIABILITY_TESTS_RUN privilege(s), which can trigger live chaos experiments. Do you want to proceed?
+
+Endpoint: POST /reliability-tests/{id}/runs",
+      "mode": "form",
+      "requestedSchema": {
+        "properties": {
+          "confirmed": {
+            "default": false,
+            "description": "Set to true to confirm you want to run this endpoint.",
+            "title": "Proceed with execution",
+            "type": "boolean",
+          },
+        },
+        "required": [
+          "confirmed",
+        ],
+        "type": "object",
+      },
+    },
+  },
+]
+`;
+
+exports[`client-visible MCP surface > asks for confirmation of a _RUN endpoint and answers the same way when the client accepts 2`] = `
+{
+  "id": "<request id>",
+  "jsonrpc": "2.0",
+  "result": {
+    "content": [
+      {
+        "text": "{
+  "runId": "run-1"
+}",
+        "type": "text",
+      },
+    ],
+  },
+}
+`;
+
+exports[`client-visible MCP surface > asks for confirmation of a _RUN endpoint and answers the same way when the client accepts without confirming 1`] = `
+[
+  {
+    "id": 0,
+    "jsonrpc": "2.0",
+    "method": "elicitation/create",
+    "params": {
+      "message": "This endpoint requires the RELIABILITY_TESTS_RUN privilege(s), which can trigger live chaos experiments. Do you want to proceed?
+
+Endpoint: POST /reliability-tests/{id}/runs",
+      "mode": "form",
+      "requestedSchema": {
+        "properties": {
+          "confirmed": {
+            "default": false,
+            "description": "Set to true to confirm you want to run this endpoint.",
+            "title": "Proceed with execution",
+            "type": "boolean",
+          },
+        },
+        "required": [
+          "confirmed",
+        ],
+        "type": "object",
+      },
+    },
+  },
+]
+`;
+
+exports[`client-visible MCP surface > asks for confirmation of a _RUN endpoint and answers the same way when the client accepts without confirming 2`] = `
+{
+  "id": "<request id>",
+  "jsonrpc": "2.0",
+  "result": {
+    "content": [
+      {
+        "text": "Execution cancelled (action: accept). The request was not sent to Gremlin.",
+        "type": "text",
+      },
+    ],
+    "isError": true,
+    "structuredContent": {
+      "isInputError": false,
+    },
+  },
+}
+`;
+
+exports[`client-visible MCP surface > asks for confirmation of a _RUN endpoint and answers the same way when the client cancels 1`] = `
+[
+  {
+    "id": 0,
+    "jsonrpc": "2.0",
+    "method": "elicitation/create",
+    "params": {
+      "message": "This endpoint requires the RELIABILITY_TESTS_RUN privilege(s), which can trigger live chaos experiments. Do you want to proceed?
+
+Endpoint: POST /reliability-tests/{id}/runs",
+      "mode": "form",
+      "requestedSchema": {
+        "properties": {
+          "confirmed": {
+            "default": false,
+            "description": "Set to true to confirm you want to run this endpoint.",
+            "title": "Proceed with execution",
+            "type": "boolean",
+          },
+        },
+        "required": [
+          "confirmed",
+        ],
+        "type": "object",
+      },
+    },
+  },
+]
+`;
+
+exports[`client-visible MCP surface > asks for confirmation of a _RUN endpoint and answers the same way when the client cancels 2`] = `
+{
+  "id": "<request id>",
+  "jsonrpc": "2.0",
+  "result": {
+    "content": [
+      {
+        "text": "Execution cancelled (action: cancel). The request was not sent to Gremlin.",
+        "type": "text",
+      },
+    ],
+    "isError": true,
+    "structuredContent": {
+      "isInputError": false,
+    },
+  },
+}
+`;
+
+exports[`client-visible MCP surface > asks for confirmation of a _RUN endpoint and answers the same way when the client declines 1`] = `
+[
+  {
+    "id": 0,
+    "jsonrpc": "2.0",
+    "method": "elicitation/create",
+    "params": {
+      "message": "This endpoint requires the RELIABILITY_TESTS_RUN privilege(s), which can trigger live chaos experiments. Do you want to proceed?
+
+Endpoint: POST /reliability-tests/{id}/runs",
+      "mode": "form",
+      "requestedSchema": {
+        "properties": {
+          "confirmed": {
+            "default": false,
+            "description": "Set to true to confirm you want to run this endpoint.",
+            "title": "Proceed with execution",
+            "type": "boolean",
+          },
+        },
+        "required": [
+          "confirmed",
+        ],
+        "type": "object",
+      },
+    },
+  },
+]
+`;
+
+exports[`client-visible MCP surface > asks for confirmation of a _RUN endpoint and answers the same way when the client declines 2`] = `
+{
+  "id": "<request id>",
+  "jsonrpc": "2.0",
+  "result": {
+    "content": [
+      {
+        "text": "Execution cancelled (action: decline). The request was not sent to Gremlin.",
+        "type": "text",
+      },
+    ],
+    "isError": true,
+    "structuredContent": {
+      "isInputError": false,
+    },
+  },
+}
+`;
+
+exports[`client-visible MCP surface > initialize from a client sending protocol version 2024-11-05 > answers with the same handshake 1`] = `
+{
+  "id": "<request id>",
+  "jsonrpc": "2.0",
+  "result": {
+    "capabilities": {
+      "resources": {
+        "listChanged": true,
+      },
+      "tools": {
+        "listChanged": true,
+      },
+    },
+    "protocolVersion": "2024-11-05",
+    "serverInfo": {
+      "name": "Gremlin Inc Server",
+      "version": "<SERVER_VERSION>",
+    },
+  },
+}
+`;
+
+exports[`client-visible MCP surface > initialize from a client sending protocol version 2025-03-26 > answers with the same handshake 1`] = `
+{
+  "id": "<request id>",
+  "jsonrpc": "2.0",
+  "result": {
+    "capabilities": {
+      "resources": {
+        "listChanged": true,
+      },
+      "tools": {
+        "listChanged": true,
+      },
+    },
+    "protocolVersion": "2025-03-26",
+    "serverInfo": {
+      "name": "Gremlin Inc Server",
+      "version": "<SERVER_VERSION>",
+    },
+  },
+}
+`;
+
+exports[`client-visible MCP surface > initialize from a client sending protocol version 2025-06-18 > answers with the same handshake 1`] = `
+{
+  "id": "<request id>",
+  "jsonrpc": "2.0",
+  "result": {
+    "capabilities": {
+      "resources": {
+        "listChanged": true,
+      },
+      "tools": {
+        "listChanged": true,
+      },
+    },
+    "protocolVersion": "2025-06-18",
+    "serverInfo": {
+      "name": "Gremlin Inc Server",
+      "version": "<SERVER_VERSION>",
+    },
+  },
+}
+`;
+
+exports[`client-visible MCP surface > initialize from a client sending protocol version 2025-11-25 > answers with the same handshake 1`] = `
+{
+  "id": "<request id>",
+  "jsonrpc": "2.0",
+  "result": {
+    "capabilities": {
+      "resources": {
+        "listChanged": true,
+      },
+      "tools": {
+        "listChanged": true,
+      },
+    },
+    "protocolVersion": "2025-11-25",
+    "serverInfo": {
+      "name": "Gremlin Inc Server",
+      "version": "<SERVER_VERSION>",
+    },
+  },
+}
+`;
+
+exports[`client-visible MCP surface > initialize from a client sending protocol version 2099-01-01 > answers with the same handshake 1`] = `
+{
+  "id": "<request id>",
+  "jsonrpc": "2.0",
+  "result": {
+    "capabilities": {
+      "resources": {
+        "listChanged": true,
+      },
+      "tools": {
+        "listChanged": true,
+      },
+    },
+    "protocolVersion": "2025-11-25",
+    "serverInfo": {
+      "name": "Gremlin Inc Server",
+      "version": "<SERVER_VERSION>",
+    },
+  },
+}
+`;
