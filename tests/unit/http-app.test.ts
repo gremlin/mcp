@@ -21,6 +21,7 @@ import {
 import type { GremlinCredential } from '../../src/auth/credential';
 import { createGremlinMcpServer } from '../../src/server';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { gatedServer } from './gated-server';
 import { collectMetrics } from './metric-reader';
 
 const RESOURCE = 'https://mcp.gremlin.com';
@@ -84,8 +85,12 @@ async function startApp(
   return {
     app,
     origin: `http://127.0.0.1:${port}`,
+    /** Settles when the response to the next request the server receives has closed. */
+    nextResponseClosed: () =>
+      new Promise<void>((resolve) => server.once('request', (_req, res) => res.once('close', () => resolve()))),
     async stop() {
       await app.closeAll();
+      server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },
   };
@@ -93,7 +98,12 @@ async function startApp(
 
 function mcpRequest(
   origin: string,
-  { token, sessionId, body = INITIALIZE }: { token?: string; sessionId?: string; body?: unknown },
+  {
+    token,
+    sessionId,
+    body = INITIALIZE,
+    signal,
+  }: { token?: string; sessionId?: string; body?: unknown; signal?: AbortSignal },
 ) {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -102,7 +112,7 @@ function mcpRequest(
   if (token) headers.Authorization = `Bearer ${token}`;
   if (sessionId) headers['mcp-session-id'] = sessionId;
 
-  return fetch(`${origin}/mcp`, { method: 'POST', headers, body: JSON.stringify(body) });
+  return fetch(`${origin}/mcp`, { method: 'POST', headers, body: JSON.stringify(body), signal });
 }
 
 /** An MCP initialize arriving from `address`, as the load balancer in front of us reports it. */
@@ -152,6 +162,26 @@ const callWhoami = (id: number) => ({
   method: 'tools/call',
   params: { name: 'whoami', arguments: {} },
 });
+
+function deleteSession(origin: string, sessionId: string) {
+  return fetch(`${origin}/mcp`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${TOKEN_A}`, 'mcp-session-id': sessionId },
+  });
+}
+
+const INITIALIZED = { jsonrpc: '2.0' as const, method: 'notifications/initialized' };
+
+/** Initializes a session as a client does, and returns its id. */
+async function openSession(origin: string): Promise<string> {
+  const initialized = await mcpRequest(origin, { token: TOKEN_A });
+  await initialized.text();
+  const sessionId = initialized.headers.get('mcp-session-id')!;
+  await (await mcpRequest(origin, { token: TOKEN_A, sessionId, body: INITIALIZED })).text();
+  return sessionId;
+}
+
+const callWait = { jsonrpc: '2.0' as const, id: 2, method: 'tools/call', params: { name: 'wait', arguments: {} } };
 
 describe('MCP HTTP app', () => {
   let harness: Awaited<ReturnType<typeof startApp>> | undefined;
@@ -625,13 +655,6 @@ describe('MCP HTTP app', () => {
 
     afterEach(() => collected.stop());
 
-    function deleteSession(origin: string, sessionId: string) {
-      return fetch(`${origin}/mcp`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${TOKEN_A}`, 'mcp-session-id': sessionId },
-      });
-    }
-
     async function sessionEnds() {
       return (await collected.points('mcp.server.session.duration')).map((point) => ({
         reason: point.attributes['gremlin.mcp.session.end_reason'],
@@ -711,6 +734,203 @@ describe('MCP HTTP app', () => {
           expect(values).not.toContain(identifying);
         }
       }
+    });
+
+    async function operations() {
+      return (await collected.points('mcp.server.operation.duration')).map((point) => ({
+        method: point.attributes['mcp.method.name'],
+        error: point.attributes['error.type'],
+      }));
+    }
+
+    /** Waits for the metric a handler records once it settles, which is after the HTTP exchange ends. */
+    async function operationsOnceRecorded(count: number) {
+      for (let i = 0; i < 100 && (await operations()).length < count; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      return operations();
+    }
+
+    it('records each operation a session serves', async () => {
+      harness = await startApp(credentialReportingServer);
+
+      const sessionId = await openSession(harness.origin);
+      await rpcBody(await mcpRequest(harness.origin, { token: TOKEN_A, sessionId, body: callWhoami(2) }));
+
+      expect(await operations()).toEqual([
+        { method: 'initialize', error: undefined },
+        { method: 'tools/call', error: undefined },
+      ]);
+    });
+
+    it('records a call whose client went away as a transport error', async () => {
+      const gated = gatedServer();
+      harness = await startApp(() => gated.server);
+      const sessionId = await openSession(harness.origin);
+
+      const aborter = new AbortController();
+      const closed = harness.nextResponseClosed();
+      const call = mcpRequest(harness.origin, { token: TOKEN_A, sessionId, body: callWait, signal: aborter.signal });
+      await gated.started;
+      aborter.abort();
+      await call.catch(() => undefined);
+      // The call's response closes unfinished once the server sees the client go; only then is the
+      // tool let finish, as it would after a real disconnect.
+      await closed;
+      gated.release();
+
+      expect(await operationsOnceRecorded(2)).toEqual([
+        { method: 'initialize', error: undefined },
+        { method: 'tools/call', error: 'transport_error' },
+      ]);
+    });
+
+    it('records a call cut off by its session closing', async () => {
+      const gated = gatedServer();
+      harness = await startApp(() => gated.server);
+      const sessionId = await openSession(harness.origin);
+
+      const call = mcpRequest(harness.origin, { token: TOKEN_A, sessionId, body: callWait });
+      await gated.started;
+      await (await deleteSession(harness.origin, sessionId)).text();
+      gated.release();
+      await call.then((response) => response.text()).catch(() => undefined);
+
+      expect(await operationsOnceRecorded(2)).toEqual([
+        { method: 'initialize', error: undefined },
+        { method: 'tools/call', error: 'session_closed' },
+      ]);
+      expect(harness.app.sessionCount()).toBe(0);
+      expect(await sessionEnds()).toEqual([{ reason: 'closed', count: 1 }]);
+    });
+  });
+  /**
+   * Pins the HTTP an existing client receives on a session: status, the headers a client reads,
+   * and the raw body, including SSE framing. A diff here is a compatibility change to review, not a
+   * fixture to regenerate.
+   */
+  describe('HTTP framing on a session', () => {
+    const FRAMING_HEADERS = ['content-type', 'cache-control', 'allow', 'mcp-session-id'];
+
+    /** A POST with headers or a body `mcpRequest` would not send. */
+    function rawPost(origin: string, headers: Record<string, string>, body: string) {
+      return fetch(`${origin}/mcp`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${TOKEN_A}`, ...headers },
+        body,
+      });
+    }
+
+    async function framing(response: Response, sessionId?: string) {
+      const redact = (text: string) => (sessionId ? text.split(sessionId).join('<session id>') : text);
+      const headers: Record<string, string> = {};
+      for (const name of FRAMING_HEADERS) {
+        const value = response.headers.get(name);
+        if (value !== null) headers[name] = name === 'mcp-session-id' ? '<session id>' : value;
+      }
+      return { status: response.status, headers, body: redact(await response.text()) };
+    }
+
+    const onSession = (body: unknown) => (origin: string, sessionId: string) =>
+      mcpRequest(origin, { token: TOKEN_A, sessionId, body });
+
+    it('answers initialize the same way', async () => {
+      harness = await startApp(credentialReportingServer);
+      const response = await mcpRequest(harness.origin, { token: TOKEN_A });
+      expect(response.headers.get('mcp-session-id')).toMatch(/^[0-9a-f-]{36}$/);
+      expect(await framing(response)).toMatchSnapshot();
+    });
+
+    it.each<[string, (origin: string, sessionId: string) => Promise<Response>]>([
+      ['the initialized notification', onSession(INITIALIZED)],
+      ['a tool call', onSession(callWhoami(2))],
+      [
+        'a batch of two requests',
+        onSession([
+          { jsonrpc: '2.0', id: 3, method: 'tools/list', params: {} },
+          { jsonrpc: '2.0', id: 4, method: 'ping' },
+        ]),
+      ],
+      [
+        'a POST that accepts only JSON',
+        (origin, sessionId) =>
+          rawPost(
+            origin,
+            { 'Content-Type': 'application/json', Accept: 'application/json', 'mcp-session-id': sessionId },
+            JSON.stringify(callWhoami(5)),
+          ),
+      ],
+      [
+        'a POST with a non-JSON content type',
+        (origin, sessionId) =>
+          rawPost(
+            origin,
+            { 'Content-Type': 'text/plain', Accept: 'application/json, text/event-stream', 'mcp-session-id': sessionId },
+            JSON.stringify(callWhoami(6)),
+          ),
+      ],
+      [
+        'malformed JSON',
+        (origin, sessionId) =>
+          rawPost(
+            origin,
+            { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'mcp-session-id': sessionId },
+            '{"jsonrpc":',
+          ),
+      ],
+      ['a second initialize on the session', onSession(INITIALIZE)],
+      [
+        'an unsupported protocol version header',
+        (origin, sessionId) =>
+          rawPost(
+            origin,
+            {
+              'Content-Type': 'application/json',
+              Accept: 'application/json, text/event-stream',
+              'mcp-session-id': sessionId,
+              'mcp-protocol-version': '1999-01-01',
+            },
+            JSON.stringify(callWhoami(7)),
+          ),
+      ],
+      [
+        'a request with no session id',
+        (origin) => mcpRequest(origin, { token: TOKEN_A, body: { jsonrpc: '2.0', id: 8, method: 'tools/list', params: {} } }),
+      ],
+      ['DELETE of the session', deleteSession],
+      [
+        'a request after DELETE',
+        async (origin, sessionId) => {
+          await (await deleteSession(origin, sessionId)).text();
+          return onSession(callWhoami(9))(origin, sessionId);
+        },
+      ],
+      [
+        'an unsupported method',
+        (origin, sessionId) =>
+          fetch(`${origin}/mcp`, {
+            method: 'PUT',
+            headers: { Authorization: `Bearer ${TOKEN_A}`, 'mcp-session-id': sessionId },
+          }),
+      ],
+    ])('answers %s the same way', async (_label, send) => {
+      harness = await startApp(credentialReportingServer);
+      const sessionId = await openSession(harness.origin);
+      expect(await framing(await send(harness.origin, sessionId), sessionId)).toMatchSnapshot();
+    });
+
+    it('opens the standalone event stream the same way', async () => {
+      harness = await startApp(credentialReportingServer);
+      const sessionId = await openSession(harness.origin);
+      const aborter = new AbortController();
+      const response = await fetch(`${harness.origin}/mcp`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${TOKEN_A}`, Accept: 'text/event-stream', 'mcp-session-id': sessionId },
+        signal: aborter.signal,
+      });
+      const { status, headers } = await framing(new Response(null, response), sessionId);
+      aborter.abort();
+      expect({ status, headers }).toMatchSnapshot();
     });
   });
 });
