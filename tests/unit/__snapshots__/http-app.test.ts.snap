@@ -31,7 +31,7 @@ exports[`MCP HTTP app > HTTP framing on a session > answers a POST with a non-JS
 exports[`MCP HTTP app > HTTP framing on a session > answers a batch of two requests the same way 1`] = `
 {
   "body": "event: message
-data: {"result":{"tools":[{"name":"whoami","title":"whoami","description":"Reports the resolved credential","inputSchema":{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{}},"execution":{"taskSupport":"forbidden"}}]},"jsonrpc":"2.0","id":3}
+data: {"result":{"tools":[{"name":"whoami","title":"whoami","description":"Reports the resolved credential","inputSchema":{"type":"object","$schema":"https://json-schema.org/draft/2020-12/schema","properties":{}}}]},"jsonrpc":"2.0","id":3}
 
 event: message
 data: {"result":{},"jsonrpc":"2.0","id":4}

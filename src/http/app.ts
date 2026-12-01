@@ -1,7 +1,7 @@
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { type IncomingMessage, type ServerResponse } from 'node:http';
 
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { NodeStreamableHTTPServerTransport } from '@modelcontextprotocol/node';
 
 import {
   credentialFingerprint,
@@ -26,7 +26,7 @@ import { isTrustedSource, SourceRateLimiter } from './source-limits';
 
 import type { HttpAppConfig } from '../config';
 
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 
 const MCP_PATH = '/mcp';
 const HEALTH_PATH = '/healthz';
@@ -42,7 +42,7 @@ const SESSION_HEADER = 'mcp-session-id';
  * useless without a credential that resolves to that same user.
  */
 interface Session {
-  transport: StreamableHTTPServerTransport;
+  transport: NodeStreamableHTTPServerTransport;
   /**
    * The user this session belongs to, from {@link CredentialIdentity}.
    *
@@ -579,7 +579,7 @@ export function createMcpHttpApp(
     // the caller reauthenticates.
     const slot = credentialSlot(credential);
 
-    const transport = new StreamableHTTPServerTransport({
+    const transport = new NodeStreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
       onsessioninitialized: (id: string) => {
         sessions.set(id, {

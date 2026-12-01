@@ -1,4 +1,4 @@
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer } from '@modelcontextprotocol/server';
 
 /** A server whose one tool, `wait`, runs until the test releases it. */
 export function gatedServer() {

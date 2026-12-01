@@ -1,9 +1,8 @@
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-
 import { apiKeyCredential } from './auth/credential';
 import { loadOrExit, loadStdioConfig } from './config';
 import { createMcpMetrics } from './metrics';
 import { createGremlinMcpServer } from './server';
+import { createStdioTransport } from './stdio';
 import { startTelemetry } from './telemetry';
 import { isRegisteredTool } from './tools/index';
 
@@ -19,7 +18,7 @@ const config = loadOrExit(loadStdioConfig);
 startTelemetry(config.telemetry);
 
 const server = createGremlinMcpServer(apiKeyCredential(config.apiKey), config.serviceUrl);
-const transport = new StdioServerTransport();
+const transport = createStdioTransport();
 server.connect(transport).then(() =>
   createMcpMetrics('stdio').observeOperations(transport, isRegisteredTool),
 );

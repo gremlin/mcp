@@ -1,5 +1,4 @@
-import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
-import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
+import type { JSONRPCMessage, Transport } from '@modelcontextprotocol/server';
 import type { Histogram } from '@opentelemetry/sdk-metrics';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 

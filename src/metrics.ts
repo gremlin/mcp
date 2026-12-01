@@ -11,16 +11,16 @@ import {
   NETWORK_TRANSPORT_VALUE_PIPE,
   NETWORK_TRANSPORT_VALUE_TCP,
 } from '@opentelemetry/semantic-conventions';
-import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
+import { ClientRequestSchema } from '@modelcontextprotocol/core';
 import {
-  ClientRequestSchema,
   isJSONRPCErrorResponse,
   isJSONRPCNotification,
   isJSONRPCRequest,
   isJSONRPCResultResponse,
   type JSONRPCMessage,
   type RequestId,
-} from '@modelcontextprotocol/sdk/types.js';
+  type Transport,
+} from '@modelcontextprotocol/server';
 
 const METER_NAME = 'gremlin-mcp';
 
@@ -143,7 +143,10 @@ export function createMcpMetrics(transport: keyof typeof TRANSPORT_ATTRIBUTES) {
      * @param isKnownTool whether a client-supplied tool name is registered; others become `_OTHER`
      */
     observeOperations(transport: Transport, isKnownTool: (name: string) => boolean): void {
-      const pending = new Map<RequestId, { startedAt: number; method: string; tool?: string }>();
+      const pending = new Map<
+        RequestId,
+        { startedAt: number; method: string; tool?: string; signal?: AbortSignal }
+      >();
       let protocolVersion: string | undefined;
 
       function finish(id: RequestId, outcome: Attributes): void {
@@ -168,6 +171,7 @@ export function createMcpMetrics(transport: keyof typeof TRANSPORT_ATTRIBUTES) {
           const name = message.params?.name;
           pending.set(message.id, {
             startedAt: performance.now(),
+            signal: extra?.request?.signal,
             method: CLIENT_REQUEST_METHODS.has(message.method) ? message.method : OTHER,
             ...(message.method === METHOD_TOOLS_CALL && {
               tool: typeof name === 'string' && isKnownTool(name) ? name : OTHER,
@@ -208,7 +212,8 @@ export function createMcpMetrics(transport: keyof typeof TRANSPORT_ATTRIBUTES) {
         return undefined;
       }
 
-      // Finished once the send settles: a client that has gone never received the response.
+      // Finished once the send settles: a client that has gone never received the response. The
+      // HTTP transport reports that by aborting the request's signal rather than by failing the send.
       const send = transport.send.bind(transport);
       transport.send = async (message, options) => {
         const response = responseTo(message);
@@ -218,7 +223,10 @@ export function createMcpMetrics(transport: keyof typeof TRANSPORT_ATTRIBUTES) {
           if (response) finish(response.id, { [ATTR_ERROR_TYPE]: ERROR_TYPE_TRANSPORT_ERROR });
           throw error;
         }
-        if (response) finish(response.id, response.outcome);
+        if (response) {
+          const undelivered = pending.get(response.id)?.signal?.aborted;
+          finish(response.id, undelivered ? { [ATTR_ERROR_TYPE]: ERROR_TYPE_TRANSPORT_ERROR } : response.outcome);
+        }
       };
 
       // Closing a session abandons whatever it was still serving, which then never gets a response.

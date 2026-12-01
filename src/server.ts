@@ -1,4 +1,4 @@
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer } from '@modelcontextprotocol/server';
 
 import { GremlinApi } from './client/gremlin';
 import { registerResources } from './resources/index.js';

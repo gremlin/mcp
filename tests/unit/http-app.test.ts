@@ -20,7 +20,7 @@ import {
 } from '../../src/auth/credential';
 import type { GremlinCredential } from '../../src/auth/credential';
 import { createGremlinMcpServer } from '../../src/server';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer } from '@modelcontextprotocol/server';
 import { gatedServer } from './gated-server';
 import { collectMetrics } from './metric-reader';
 
