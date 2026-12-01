@@ -84,7 +84,8 @@ describe('stdio transport', () => {
       let stderr = '';
       child.stdout.on('data', (chunk) => (written += chunk));
       child.stderr.on('data', (chunk) => (stderr += chunk));
-      const exited = new Promise<number | null>((resolve) => child.once('exit', resolve));
+      // 'close' rather than 'exit': it fires only after stdout has been read to the end.
+      const exited = new Promise<number | null>((resolve) => child.once('close', resolve));
       child.stdin.end(
         [
           {
