@@ -11,7 +11,6 @@ import {
   NETWORK_TRANSPORT_VALUE_PIPE,
   NETWORK_TRANSPORT_VALUE_TCP,
 } from '@opentelemetry/semantic-conventions';
-import { ClientRequestSchema } from '@modelcontextprotocol/core';
 import {
   isJSONRPCErrorResponse,
   isJSONRPCNotification,
@@ -64,11 +63,28 @@ const METHOD_INITIALIZE = 'initialize';
 const METHOD_TOOLS_CALL = 'tools/call';
 const NOTIFICATION_CANCELLED = 'notifications/cancelled';
 
-// Every request method a client may send, from the SDK's own schema. Anything else is whatever the
-// client made up, so it is labelled `_OTHER` however the request ends.
-const CLIENT_REQUEST_METHODS: ReadonlySet<string> = new Set(
-  ClientRequestSchema.options.map((option) => option.shape.method.value),
-);
+// Every request method a client may send; anything else is labelled `_OTHER` however the request
+// ends. Fixed here, as SDK v1's schema listed them, so an SDK upgrade cannot change the label values
+// dashboards and alerts group by.
+const CLIENT_REQUEST_METHODS: ReadonlySet<string> = new Set([
+  'ping',
+  'initialize',
+  'completion/complete',
+  'logging/setLevel',
+  'prompts/get',
+  'prompts/list',
+  'resources/list',
+  'resources/templates/list',
+  'resources/read',
+  'resources/subscribe',
+  'resources/unsubscribe',
+  'tools/call',
+  'tools/list',
+  'tasks/get',
+  'tasks/result',
+  'tasks/list',
+  'tasks/cancel',
+]);
 
 const MS_PER_SECOND = 1000;
 
@@ -145,7 +161,7 @@ export function createMcpMetrics(transport: keyof typeof TRANSPORT_ATTRIBUTES) {
     observeOperations(transport: Transport, isKnownTool: (name: string) => boolean): void {
       const pending = new Map<
         RequestId,
-        { startedAt: number; method: string; tool?: string; signal?: AbortSignal }
+        { startedAt: number; method: string; tool?: string; unknownTool?: boolean; signal?: AbortSignal }
       >();
       let protocolVersion: string | undefined;
 
@@ -175,6 +191,7 @@ export function createMcpMetrics(transport: keyof typeof TRANSPORT_ATTRIBUTES) {
             method: CLIENT_REQUEST_METHODS.has(message.method) ? message.method : OTHER,
             ...(message.method === METHOD_TOOLS_CALL && {
               tool: typeof name === 'string' && isKnownTool(name) ? name : OTHER,
+              unknownTool: typeof name === 'string' && !isKnownTool(name),
             }),
           });
         } else if (isJSONRPCNotification(message) && message.method === NOTIFICATION_CANCELLED) {
@@ -200,6 +217,11 @@ export function createMcpMetrics(transport: keyof typeof TRANSPORT_ATTRIBUTES) {
           };
         }
         if (isJSONRPCErrorResponse(message) && message.id !== undefined) {
+          // SDK v2 answers a call to an unknown tool with a JSON-RPC error where v1 sent an isError
+          // result; it is recorded as v1 recorded it, as tool_error alone.
+          if (pending.get(message.id)?.unknownTool) {
+            return { id: message.id, outcome: { [ATTR_ERROR_TYPE]: ERROR_TYPE_TOOL_ERROR } };
+          }
           const code = String(message.error.code);
           return {
             id: message.id,
