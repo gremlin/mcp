@@ -1,4 +1,5 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import z from "zod";
 import { GremlinApi, GremlinApiError } from "../client/gremlin";
 import { createGetCurrentTestSuiteTool, createGetPendingTestRunsTool, createGetRecentReliabilityTestsTool, createGetReliabilityExperimentTool, createGetReliabilityReportTool, createRunReliabilityTestTool } from "./reliability-management";
 import { createGetServiceDependenciesTool, createGetServiceStatusChecksTool, createListServiceRisksTool, createListServicesTool } from "./services";
@@ -24,7 +25,7 @@ interface Tool {
    */
   title: string;
   description: string;
-  schema: Record<string, any>;
+  schema: z.ZodRawShape;
   annotations?: Record<string, any>;
   handler: (args: any, extra: any) => Promise<any>;
 }
@@ -78,7 +79,8 @@ export function registerTools(server: McpServer, api: GremlinApi) {
       {
         title: tool.title,
         description: tool.description,
-        inputSchema: tool.schema as any,
+        // MCP SDK v2 wraps a raw shape with its own bundled zod; a schema object from ours is used as is.
+        inputSchema: z.object(tool.schema),
         // The spec defines title in both places; clients differ in which one they display.
         annotations: { ...tool.annotations, title: tool.title } as any,
       },
