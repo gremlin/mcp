@@ -185,13 +185,19 @@ export function createMcpMetrics(transport: keyof typeof TRANSPORT_ATTRIBUTES) {
       transport.onmessage = (message, extra) => {
         if (isJSONRPCRequest(message)) {
           const name = message.params?.name;
+          const args = message.params?.arguments;
+          // A call v1 would have rejected (malformed arguments, or any task) keeps its JSON-RPC code even
+          // if the tool is unknown.
+          const wellFormed =
+            message.params?.task === undefined &&
+            (args === undefined || (typeof args === 'object' && args !== null && !Array.isArray(args)));
           pending.set(message.id, {
             startedAt: performance.now(),
             signal: extra?.request?.signal,
             method: CLIENT_REQUEST_METHODS.has(message.method) ? message.method : OTHER,
             ...(message.method === METHOD_TOOLS_CALL && {
               tool: typeof name === 'string' && isKnownTool(name) ? name : OTHER,
-              unknownTool: typeof name === 'string' && !isKnownTool(name),
+              unknownTool: typeof name === 'string' && !isKnownTool(name) && wellFormed,
             }),
           });
         } else if (isJSONRPCNotification(message) && message.method === NOTIFICATION_CANCELLED) {

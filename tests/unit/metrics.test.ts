@@ -131,10 +131,16 @@ describe('observeOperations', () => {
     await mcp.error(1, -32602);
     mcp.request(2, 'tools/call', {});
     await mcp.error(2, -32603);
+    mcp.request(3, 'tools/call', { name: 'not-a-tool', arguments: [] });
+    await mcp.error(3, -32600);
+    mcp.request(4, 'tools/call', { name: 'not-a-tool', task: {} });
+    await mcp.error(4, -32601);
 
     expect(await operations()).toEqual([
       expect.objectContaining({ 'gen_ai.tool.name': KNOWN_TOOL, 'error.type': '-32602', 'rpc.response.status_code': '-32602' }),
       expect.objectContaining({ 'gen_ai.tool.name': '_OTHER', 'error.type': '-32603', 'rpc.response.status_code': '-32603' }),
+      expect.objectContaining({ 'gen_ai.tool.name': '_OTHER', 'error.type': '-32600', 'rpc.response.status_code': '-32600' }),
+      expect.objectContaining({ 'gen_ai.tool.name': '_OTHER', 'error.type': '-32601', 'rpc.response.status_code': '-32601' }),
     ]);
   });
 
