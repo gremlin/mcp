@@ -804,6 +804,100 @@ describe('MCP HTTP app', () => {
       expect(await sessionEnds()).toEqual([{ reason: 'closed', count: 1 }]);
     });
   });
+  describe('elicitation on a session', () => {
+    /** A server whose one tool, `confirm`, asks the client and reports what it answered. */
+    function confirmingServer(): McpServer {
+      const server = new McpServer({ name: 'confirming', version: '1' });
+      server.registerTool('confirm', { title: 'confirm', description: 'Asks the client', inputSchema: {} }, async () => {
+        const answer = await server.server.elicitInput({
+          message: 'Proceed?',
+          requestedSchema: { type: 'object', properties: { confirmed: { type: 'boolean' } }, required: ['confirmed'] },
+        });
+        return { content: [{ type: 'text' as const, text: JSON.stringify(answer) }] };
+      });
+      return server;
+    }
+
+    /** Yields each JSON-RPC message of an SSE response as it arrives. */
+    async function* sseMessages(response: Response): AsyncGenerator<any> {
+      const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+      let buffered = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) return;
+        buffered += value;
+        let end;
+        while ((end = buffered.indexOf('\n\n')) !== -1) {
+          const data = buffered
+            .slice(0, end)
+            .split('\n')
+            .filter((line) => line.startsWith('data:'))
+            .map((line) => line.slice(5).trim())
+            .join('');
+          buffered = buffered.slice(end + 2);
+          if (data) yield JSON.parse(data);
+        }
+      }
+    }
+
+    /** The next message, or a failure naming what never arrived, well before the test timeout. */
+    async function next(messages: AsyncGenerator<any>, what: string): Promise<any> {
+      let timer: NodeJS.Timeout | undefined;
+      const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`no ${what} within 5s`)), 5000);
+      });
+      try {
+        return (await Promise.race([messages.next(), late])).value;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    it.each([
+      ['accepts', { action: 'accept', content: { confirmed: true } }],
+      ['declines', { action: 'decline' }],
+    ])('carries the request to the client and its answer back to the call when the client %s', async (_label, answer) => {
+      harness = await startApp(confirmingServer);
+      const initialized = await mcpRequest(harness.origin, {
+        token: TOKEN_A,
+        body: { ...INITIALIZE, params: { ...INITIALIZE.params, capabilities: { elicitation: {} } } },
+      });
+      await initialized.text();
+      const sessionId = initialized.headers.get('mcp-session-id')!;
+      await (await mcpRequest(harness.origin, { token: TOKEN_A, sessionId, body: INITIALIZED })).text();
+
+      // A real client opens the standalone stream, which is where a request not tied to a call goes.
+      const standalone = await fetch(`${harness.origin}/mcp`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${TOKEN_A}`, Accept: 'text/event-stream', 'mcp-session-id': sessionId },
+      });
+      const pushed = sseMessages(standalone);
+      const call = await mcpRequest(harness.origin, {
+        token: TOKEN_A,
+        sessionId,
+        body: { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'confirm', arguments: {} } },
+      });
+      expect(call.headers.get('content-type')).toBe('text/event-stream');
+      const messages = sseMessages(call);
+
+      const asked = await next(pushed, 'elicitation request on the standalone stream');
+      expect(asked).toMatchObject({ jsonrpc: '2.0', method: 'elicitation/create', params: { message: 'Proceed?' } });
+      const replied = await mcpRequest(harness.origin, {
+        token: TOKEN_A,
+        sessionId,
+        body: { jsonrpc: '2.0', id: asked.id, result: answer },
+      });
+      expect(replied.status).toBe(202);
+
+      const result = await next(messages, 'tool result on the call stream');
+      expect(result).toEqual({
+        jsonrpc: '2.0',
+        id: 2,
+        result: { content: [{ type: 'text', text: JSON.stringify(answer) }] },
+      });
+    });
+  });
+
   /**
    * Pins the HTTP an existing client receives on a session: status, the headers a client reads,
    * and the raw body, including SSE framing. A diff here is a compatibility change to review, not a
