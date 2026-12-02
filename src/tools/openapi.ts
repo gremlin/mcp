@@ -198,6 +198,11 @@ function callGremlinApi(
 
     if (pathParams) {
       for (const [key, value] of Object.entries(pathParams)) {
+        // encodeURIComponent leaves dots alone, so these would become dot segments.
+        assertRequiredParams(
+          value !== '.' && value !== '..',
+          `Path parameter ${key} cannot be "${value}".`,
+        );
         resolvedPath = resolvedPath.replace(
           new RegExp(`\\{${key}\\}`, 'g'),
           encodeURIComponent(value),

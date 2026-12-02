@@ -367,8 +367,8 @@ describe('API tool handlers — can-cause-impact elicitation', () => {
   it.each([
     ['backslashes and a dot segment', { path: 'services/..\\companies\\c-1' }],
     [
-      'a path parameter of ..',
-      { path: '/services/{serviceId}/companies/c-1', pathParams: { serviceId: '..' } },
+      'a dot segment written into the path',
+      { path: '/services/{serviceId}/../../companies/c-1', pathParams: { serviceId: 'svc-1' } },
     ],
   ])('checks and sends the route the URL resolves to, given %s', async (_label, args) => {
     const mockServer = makeMockServer({ action: 'accept', content: { confirmed: true } });
@@ -384,6 +384,24 @@ describe('API tool handlers — can-cause-impact elicitation', () => {
     expect(mockApi.execute).toHaveBeenCalledWith('PATCH', 'companies/c-1', undefined, {
       prefs: { haltAllMoratorium: false },
     });
+  });
+
+  it.each(['.', '..'])('refuses a path parameter of %j, without prompting', async value => {
+    const mockServer = makeMockServer({ action: 'accept', content: { confirmed: true } });
+    const mockApi = makeMockApi();
+    const tool = createUpdateGremlinApiTool(mockApi as never, mockServer as never);
+
+    await expect(
+      tool.handler({
+        method: 'PATCH',
+        path: '/services/{serviceId}/companies/c-1',
+        pathParams: { serviceId: value },
+        body: {},
+      }),
+    ).rejects.toThrow(`Path parameter serviceId cannot be "${value}"`);
+
+    expect(mockServer.server.elicitInput).not.toHaveBeenCalled();
+    expect(mockApi.execute).not.toHaveBeenCalled();
   });
 
   it('refuses a path that resolves outside the API, without prompting', async () => {
