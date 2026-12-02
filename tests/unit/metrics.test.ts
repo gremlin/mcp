@@ -102,7 +102,7 @@ describe('observeOperations', () => {
     ]);
   });
 
-  it('records a tool call answered with a JSON-RPC error as an isError result is, and keeps unknown names out of the labels', async () => {
+  it('records the JSON-RPC error for an unknown tool as tool_error, as v1 recorded its isError result, and keeps unknown names out of the labels', async () => {
     mcp.request(1, 'tools/call', { name: 'not-a-tool' });
     await mcp.error(1, -32602);
     mcp.request(2, 'made/up');
