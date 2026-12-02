@@ -18,21 +18,22 @@ export type Impact =
   | { kind: 'operation' }
   | { kind: 'fields'; fields: string[] };
 
-function getSegments(path: string): string[] {
-  return path.split('/').filter(segment => segment.length > 0);
-}
-
 function isTemplateSegment(segment: string): boolean {
   return segment.startsWith('{') && segment.endsWith('}');
 }
 
+// An empty request segment matches nothing, since `a//b` and `a/b/` are different routes.
 function doesPathMatchTemplate(requestSegments: string[], templatePath: string): boolean {
-  const templateSegments = getSegments(templatePath);
+  const templateSegments = templatePath.replace(/^\//, '').split('/');
   return (
     templateSegments.length === requestSegments.length &&
-    templateSegments.every(
-      (segment, index) => isTemplateSegment(segment) || segment === requestSegments[index],
-    )
+    templateSegments.every((segment, index) => {
+      const requestSegment = requestSegments[index];
+      return (
+        requestSegment.length > 0 &&
+        (isTemplateSegment(segment) || segment === requestSegment)
+      );
+    })
   );
 }
 
@@ -94,9 +95,9 @@ export function getSentImpactFields(body: unknown, fields: string[]): string[] {
 /**
  * Assesses a request against every operation the spec declares for its method and path.
  *
- * <p>`requestPath` has its parameters already substituted, so a caller cannot skip the check by
- * passing a concrete path instead of the template. When several templates match, the strongest
- * reason across them wins.
+ * <p>`requestPath` is the path the request is sent to, relative to the service URL, as
+ * `resolveRequestPath` gives it. When several templates match, the strongest reason across them
+ * wins.
  */
 export function assessImpact(
   spec: OpenApiSpec,
@@ -105,7 +106,7 @@ export function assessImpact(
   body: unknown,
 ): Impact {
   const methodLower = method.toLowerCase();
-  const requestSegments = getSegments(requestPath);
+  const requestSegments = requestPath.split('/');
   let hasMatch = false;
   let isOperationImpact = false;
   const runPrivileges = new Set<string>();

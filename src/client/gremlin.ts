@@ -265,6 +265,33 @@ export function assertRequiredParams(isValid: boolean, message: string): void {
   throw new GremlinApiError(message, { isInputError: true });
 }
 
+function toRequestUrl(serviceUrl: string, path: string): URL {
+  return new URL(`${serviceUrl}/${path}`);
+}
+
+/**
+ * Where a request for `path` actually goes: its path relative to `serviceUrl` after the URL
+ * parser has turned backslashes into slashes and resolved dot segments, and its query string.
+ * Throws an input error when `path` resolves outside `serviceUrl`.
+ */
+export function resolveRequestPath(
+  serviceUrl: string,
+  path: string,
+): { path: string; query: string } {
+  const base = new URL(serviceUrl.endsWith('/') ? serviceUrl : `${serviceUrl}/`);
+  let url: URL;
+  try {
+    url = toRequestUrl(serviceUrl, path);
+  } catch {
+    throw new GremlinApiError(`Path is not a valid URL path: ${path}`, { isInputError: true });
+  }
+  assertRequiredParams(
+    url.origin === base.origin && url.pathname.startsWith(base.pathname),
+    `Path resolves outside the Gremlin API: ${path}`,
+  );
+  return { path: url.pathname.slice(base.pathname.length), query: url.search };
+}
+
 /**
  * Prefixes a caught error's message for re-throwing, preserving its
  * classification if it's a `GremlinApiError`. Every tool handler that calls
@@ -643,7 +670,7 @@ export class GremlinApi {
   }
 
   private buildUrl(path: string, params?: Record<string, any>): string {
-    const url = new URL(`${this.serviceUrl}/${path}`);
+    const url = toRequestUrl(this.serviceUrl, path);
     if (params) {
       Object.keys(params).forEach(key => url.searchParams.append(key, String(params[key])));
     }

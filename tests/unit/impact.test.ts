@@ -120,6 +120,13 @@ describe('assessImpact', () => {
     expect(assessImpact(SPEC, 'GET', 'no/such/path', undefined)).toEqual({ kind: 'none' });
   });
 
+  it('does not match an empty segment', () => {
+    expect(assessImpact(SPEC, 'POST', 'reliability-tests//runs', undefined)).toEqual({
+      kind: 'unmatched',
+    });
+    expect(assessImpact(SPEC, 'POST', 'teams/', {})).toEqual({ kind: 'unmatched' });
+  });
+
   it('does not match a path with a different number of segments', () => {
     expect(assessImpact(SPEC, 'PUT', 'scenarios/s-1/extra', undefined)).toEqual({
       kind: 'unmatched',

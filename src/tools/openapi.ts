@@ -1,6 +1,12 @@
 import z from 'zod';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { assertRequiredParams, GremlinApi, GremlinApiError, wrapGremlinError } from '../client/gremlin';
+import {
+  assertRequiredParams,
+  GremlinApi,
+  GremlinApiError,
+  resolveRequestPath,
+  wrapGremlinError,
+} from '../client/gremlin';
 import { assessImpact, type Impact } from '../openapi/impact';
 import { getSpec, searchSpec } from '../openapi/spec-loader';
 
@@ -209,13 +215,16 @@ function callGremlinApi(
         `Provide values for these in pathParams.`,
     );
 
+    // The impact check and the request must both use the path the request is actually sent to.
+    const request = resolveRequestPath(api.serviceUrl, resolvedPath);
+
     // Without the spec, whether a write starts an experiment is unknown, and guessing "harmless"
     // is the wrong direction for a call that might. A GET is not prompted for, since that would
     // prompt on every read during a spec outage.
     let assessment: Assessment;
     try {
       const spec = await getSpec(api.serviceUrl);
-      assessment = assessImpact(spec, method, resolvedPath, body);
+      assessment = assessImpact(spec, method, request.path, body);
     } catch (err) {
       assessment = { kind: method === 'GET' ? 'none' : 'specUnavailable' };
       console.error(
@@ -264,7 +273,7 @@ function callGremlinApi(
     }
 
     try {
-      return await api.execute(method, resolvedPath, queryParams, body);
+      return await api.execute(method, `${request.path}${request.query}`, queryParams, body);
     } catch (err) {
       throw wrapGremlinError('Gremlin API call failed', err);
     }

@@ -55,6 +55,13 @@ const { MOCK_SPEC } = vi.hoisted(() => {
           'x-gremlin-can-cause-impact-fields': ['scheduleSettings'],
         },
       },
+      '/companies/{identifier}': {
+        patch: {
+          operationId: 'updateCompany',
+          'x-gremlin-can-cause-impact': true,
+          'x-gremlin-can-cause-impact-fields': ['prefs.haltAllMoratorium'],
+        },
+      },
     },
   };
   return { MOCK_SPEC };
@@ -85,6 +92,7 @@ function makeMockServer(elicitResponse: { action: string; content?: Record<strin
 
 function makeMockApi() {
   return {
+    serviceUrl: 'https://api.gremlin.com/v1',
     execute: vi.fn().mockResolvedValue({ ok: true }),
   };
 }
@@ -353,6 +361,41 @@ describe('API tool handlers — can-cause-impact elicitation', () => {
       tool.handler({ method: 'PUT', path: '/scenarios/s-1', body: { name: 'n' } }),
     ).rejects.toThrow('Execution cancelled');
 
+    expect(mockApi.execute).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['backslashes and a dot segment', { path: 'services/..\\companies\\c-1' }],
+    [
+      'a path parameter of ..',
+      { path: '/services/{serviceId}/companies/c-1', pathParams: { serviceId: '..' } },
+    ],
+  ])('checks and sends the route the URL resolves to, given %s', async (_label, args) => {
+    const mockServer = makeMockServer({ action: 'accept', content: { confirmed: true } });
+    const mockApi = makeMockApi();
+    const tool = createUpdateGremlinApiTool(mockApi as never, mockServer as never);
+
+    await tool.handler({ method: 'PATCH', ...args, body: { prefs: { haltAllMoratorium: false } } });
+
+    expect(mockServer.server.elicitInput).toHaveBeenCalledOnce();
+    expect(mockServer.server.elicitInput.mock.calls[0][0].message).toContain(
+      'This request sets prefs.haltAllMoratorium',
+    );
+    expect(mockApi.execute).toHaveBeenCalledWith('PATCH', 'companies/c-1', undefined, {
+      prefs: { haltAllMoratorium: false },
+    });
+  });
+
+  it('refuses a path that resolves outside the API, without prompting', async () => {
+    const mockServer = makeMockServer({ action: 'accept', content: { confirmed: true } });
+    const mockApi = makeMockApi();
+    const tool = createUpdateGremlinApiTool(mockApi as never, mockServer as never);
+
+    await expect(
+      tool.handler({ method: 'PATCH', path: 'services/..\\..\\companies\\c-1', body: {} }),
+    ).rejects.toThrow('outside the Gremlin API');
+
+    expect(mockServer.server.elicitInput).not.toHaveBeenCalled();
     expect(mockApi.execute).not.toHaveBeenCalled();
   });
 
