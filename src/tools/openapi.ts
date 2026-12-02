@@ -1,7 +1,8 @@
 import z from 'zod';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { assertRequiredParams, GremlinApi, GremlinApiError, wrapGremlinError } from '../client/gremlin';
-import { getSpec, searchSpec, OpenApiSpec } from '../openapi/spec-loader';
+import { assessImpact, type Impact } from '../openapi/impact';
+import { getSpec, searchSpec } from '../openapi/spec-loader';
 
 export function createSearchGremlinApiTool(api: GremlinApi) {
   return {
@@ -62,22 +63,6 @@ export function createSearchGremlinApiTool(api: GremlinApi) {
       };
     },
   };
-}
-
-// Returns the *_RUN privileges required by the given endpoint, or [] if none.
-export function getRunPrivileges(spec: OpenApiSpec, specPath: string, method: string): string[] {
-  const op = spec.paths[specPath]?.[method.toLowerCase()];
-  if (!op?.security) return [];
-
-  const privileges: string[] = [];
-  for (const secReq of op.security as Array<Record<string, string[]>>) {
-    for (const perms of Object.values(secReq)) {
-      for (const perm of perms) {
-        if (perm.endsWith('_RUN')) privileges.push(perm);
-      }
-    }
-  }
-  return privileges;
 }
 
 /** HTTP methods that only read. RFC 9110 calls these safe. */
@@ -153,13 +138,45 @@ const CONFIRM_EXECUTION_FIELD = z
       'not a substitute for asking the user. Verify the endpoint and parameters first.',
   );
 
+type Assessment = Impact | { kind: 'specUnavailable' };
+
+/** Why the call needs the user's confirmation, or undefined when it needs none. */
+function getConfirmationReason(assessment: Assessment): string | undefined {
+  switch (assessment.kind) {
+    case 'none':
+      return undefined;
+    case 'specUnavailable':
+      return (
+        'The Gremlin API spec could not be loaded, so it is not known whether this endpoint ' +
+        'triggers a live chaos experiment.'
+      );
+    case 'unmatched':
+      return (
+        'No endpoint in the Gremlin API spec matches this request, so it is not known whether ' +
+        'it triggers a live chaos experiment.'
+      );
+    case 'runPrivilege':
+      return (
+        `This endpoint requires the ${assessment.privileges.join(', ')} privilege(s), which can ` +
+        'trigger live chaos experiments.'
+      );
+    case 'operation':
+      return 'This endpoint can start a live chaos experiment, now or later through a schedule.';
+    case 'fields':
+      return (
+        `This request sets ${assessment.fields.join(', ')}, which can start a live chaos ` +
+        'experiment, now or later through a schedule.'
+      );
+  }
+}
+
 /**
  * The single implementation behind every API tool.
  *
  * <p>Splitting the tools is a change to the surface Claude sees, not to what happens when a call
- * runs: path templating, the {@code *_RUN} privilege check, elicitation and error wrapping are
- * identical whichever tool was invoked. Four copies of this would be four places for that
- * behaviour to drift, and the privilege check is the last thing that should drift.
+ * runs: path templating, the impact check, elicitation and error wrapping are identical whichever
+ * tool was invoked. Four copies of this would be four places for that behaviour to drift, and the
+ * impact check is the last thing that should drift.
  */
 function callGremlinApi(
   api: GremlinApi,
@@ -170,79 +187,9 @@ function callGremlinApi(
   return (async () => {
     const { path: rawPath, pathParams, queryParams, body, confirmExecution } = args;
 
-    // Normalize the spec path: always leading slash, no substitutions yet.
     const specPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
 
-    // Check whether this endpoint requires a *_RUN permission.
-    //
-    // The spec fetch used to be purely best-effort: on failure runPrivileges stayed empty and no
-    // prompt happened at all, so a transient spec outage silently removed the confirmation from
-    // every endpoint that needed it. Unknown is now treated as dangerous for anything that is not
-    // a GET -- we cannot tell whether the endpoint starts an experiment, and guessing "harmless"
-    // is the wrong direction for a call that might.
-    let runPrivileges: string[] = [];
-    let privilegesUnknown = false;
-    try {
-      const spec = await getSpec(api.serviceUrl);
-      runPrivileges = getRunPrivileges(spec, specPath, method);
-    } catch (err) {
-      privilegesUnknown = method !== 'GET';
-      console.error(
-        `Warning: could not load spec to check permissions for ${method} ${specPath}: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
-
-    if ((runPrivileges.length > 0 || privilegesUnknown) && !confirmExecution) {
-      let result;
-      try {
-        result = await mcpServer.server.elicitInput({
-          message: privilegesUnknown
-            ? `The Gremlin API spec could not be loaded, so it is not known whether this ` +
-              `endpoint triggers a live chaos experiment. Do you want to proceed?\n\n` +
-              `Endpoint: ${method} ${specPath}`
-            : `This endpoint requires the ${runPrivileges.join(', ')} privilege(s), which can ` +
-              `trigger live chaos experiments. Do you want to proceed?\n\n` +
-              `Endpoint: ${method} ${specPath}`,
-          requestedSchema: {
-            type: 'object',
-            properties: {
-              confirmed: {
-                type: 'boolean',
-                title: 'Proceed with execution',
-                description: 'Set to true to confirm you want to run this endpoint.',
-                default: false,
-              },
-            },
-            required: ['confirmed'],
-          },
-        });
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        // Fixable by the caller: pass confirmExecution: true instead of relying on elicitation.
-        throw new GremlinApiError(
-          `Cannot confirm execution of ${method} ${specPath}: the MCP client does not support ` +
-            `interactive prompts (elicitation). ` +
-            (privilegesUnknown
-              ? `The API spec could not be loaded, so whether this endpoint triggers a live ` +
-                `experiment is unknown. `
-              : `This endpoint requires the ${runPrivileges.join(', ')} privilege(s). `) +
-            `Pass confirmExecution: true to bypass the prompt and proceed directly. (${msg})`,
-          { isInputError: true },
-        );
-      }
-
-      if (result.action !== 'accept' || !result.content?.['confirmed']) {
-        // A deliberate decline, not a bad argument — retrying with different
-        // arguments won't change the human's decision.
-        throw new GremlinApiError(
-          `Execution cancelled (action: ${result.action}). The request was not sent to Gremlin.`,
-          { isInputError: false },
-        );
-      }
-    }
-
-    // Strip leading slash — GremlinApi base URL already includes the version
-    // prefix and buildUrl constructs `${baseUrl}/${path}`, so no leading slash wanted.
+    // GremlinApi's base URL already ends in the version prefix and buildUrl adds the slash.
     let resolvedPath = specPath.slice(1);
 
     if (pathParams) {
@@ -261,6 +208,60 @@ function callGremlinApi(
       `Path still contains unresolved template variables: ${unresolved?.join(', ')}. ` +
         `Provide values for these in pathParams.`,
     );
+
+    // Without the spec, whether a write starts an experiment is unknown, and guessing "harmless"
+    // is the wrong direction for a call that might. A GET is not prompted for, since that would
+    // prompt on every read during a spec outage.
+    let assessment: Assessment;
+    try {
+      const spec = await getSpec(api.serviceUrl);
+      assessment = assessImpact(spec, method, resolvedPath, body);
+    } catch (err) {
+      assessment = { kind: method === 'GET' ? 'none' : 'specUnavailable' };
+      console.error(
+        `Warning: could not load spec to check permissions for ${method} ${specPath}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+
+    const reason = getConfirmationReason(assessment);
+    if (reason && !confirmExecution) {
+      let result;
+      try {
+        result = await mcpServer.server.elicitInput({
+          message: `${reason} Do you want to proceed?\n\nEndpoint: ${method} ${specPath}`,
+          requestedSchema: {
+            type: 'object',
+            properties: {
+              confirmed: {
+                type: 'boolean',
+                title: 'Proceed with execution',
+                description: 'Set to true to confirm you want to run this endpoint.',
+                default: false,
+              },
+            },
+            required: ['confirmed'],
+          },
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        // Fixable by the caller: pass confirmExecution: true instead of relying on elicitation.
+        throw new GremlinApiError(
+          `Cannot confirm execution of ${method} ${specPath}: the MCP client does not support ` +
+            `interactive prompts (elicitation). ${reason} ` +
+            `Pass confirmExecution: true to bypass the prompt and proceed directly. (${msg})`,
+          { isInputError: true },
+        );
+      }
+
+      if (result.action !== 'accept' || !result.content?.['confirmed']) {
+        // A deliberate decline, not a bad argument — retrying with different
+        // arguments won't change the human's decision.
+        throw new GremlinApiError(
+          `Execution cancelled (action: ${result.action}). The request was not sent to Gremlin.`,
+          { isInputError: false },
+        );
+      }
+    }
 
     try {
       return await api.execute(method, resolvedPath, queryParams, body);
@@ -309,8 +310,8 @@ export function createReadGremlinApiTool(api: GremlinApi, mcpServer: McpServer) 
  * usually draws does not survive contact with this API: the call adds a record and takes down a
  * production dependency. Claude prompting before every one of these is the correct behaviour.
  *
- * <p>The {@code *_RUN} privilege elicitation still runs underneath and is the finer control. It is
- * not a substitute for this annotation, because the spec fetch behind it is best-effort.
+ * <p>The impact elicitation still runs underneath and is the finer control. It is not a
+ * substitute for this annotation, because the spec fetch behind it is best-effort.
  */
 export function createCreateGremlinApiTool(api: GremlinApi, mcpServer: McpServer) {
   return {
