@@ -61,10 +61,9 @@ function getSegmentKey(segment: string): string {
   return segment.endsWith(ARRAY_SUFFIX) ? segment.slice(0, -ARRAY_SUFFIX.length) : segment;
 }
 
-// A null parent or element carries nothing for control to apply; a shape the path cannot step
-// into counts as sent.
+// Only an absent key sends nothing. A null replaces everything beneath it, and a value the path
+// cannot step into counts as sent.
 function doesValueSendPath(value: unknown, segments: string[]): boolean {
-  if (value === undefined || value === null) return false;
   if (!isPlainObject(value)) return true;
 
   const [segment, ...rest] = segments;
@@ -74,15 +73,14 @@ function doesValueSendPath(value: unknown, segments: string[]): boolean {
 
   const child = value[key];
   if (!segment.endsWith(ARRAY_SUFFIX)) return doesValueSendPath(child, rest);
-  if (child === undefined || child === null) return false;
   if (!Array.isArray(child)) return true;
 
   return child.some(element => doesValueSendPath(element, rest));
 }
 
 /**
- * The fields among `fields` that `body` sends. A field is sent when its key is present, even with
- * a null value. A malformed path counts as sent.
+ * The fields among `fields` that `body` sends. A field is sent when a key along its path is
+ * present, whatever its value. A malformed path counts as sent.
  */
 export function getSentImpactFields(body: unknown, fields: string[]): string[] {
   if (body === undefined || body === null) return [];

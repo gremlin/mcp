@@ -166,8 +166,8 @@ describe('getSentImpactFields', () => {
     expect(getSentImpactFields({ prefs: { llmAccess: true } }, PREFS)).toEqual([]);
   });
 
-  it('reports nothing under a null parent', () => {
-    expect(getSentImpactFields({ prefs: null }, PREFS)).toEqual([]);
+  it('counts every field under a null parent, which replaces them', () => {
+    expect(getSentImpactFields({ prefs: null }, PREFS)).toEqual(PREFS);
   });
 
   it('does not count an inherited key', () => {
@@ -178,7 +178,13 @@ describe('getSentImpactFields', () => {
     expect(
       getSentImpactFields({ services: [{ name: 'a' }, { name: 'b', scheduleSettings: {} }] }, BATCH),
     ).toEqual(BATCH);
-    expect(getSentImpactFields({ services: [{ name: 'a' }, null] }, BATCH)).toEqual([]);
+    expect(getSentImpactFields({ services: [{ name: 'a' }] }, BATCH)).toEqual([]);
+    expect(getSentImpactFields({ services: [] }, BATCH)).toEqual([]);
+  });
+
+  it('counts a null array, or a null element, as sending the fields beneath it', () => {
+    expect(getSentImpactFields({ services: null }, BATCH)).toEqual(BATCH);
+    expect(getSentImpactFields({ services: [{ name: 'a' }, null] }, BATCH)).toEqual(BATCH);
   });
 
   describe('counts as sent what it cannot evaluate', () => {
