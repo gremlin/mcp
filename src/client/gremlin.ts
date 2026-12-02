@@ -315,7 +315,7 @@ function buildHttpError(status: number, body: string): GremlinApiError {
 }
 
 export class GremlinApi {
-  private userAgent = "@gremlin/gremlin-mcp/2.8.1";
+  private userAgent = "@gremlin/gremlin-mcp/2.9.0";
   private fetch = meteredFetch();
 
   /**
