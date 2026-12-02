@@ -354,8 +354,17 @@ Searches the Gremlin OpenAPI spec for endpoints, returning method, path, paramet
 The API tools are split by HTTP safety class rather than taking a `method` parameter. A single tool
 spanning `GET` and `DELETE` cannot carry an honest `readOnlyHint`/`destructiveHint`, and those
 annotations are what decide whether Claude confirms a call. All four share one implementation, so
-path templating, the `*_RUN` privilege prompt, and error handling behave identically whichever you
-call.
+path templating, the experiment prompt, and error handling behave identically whichever you call.
+
+The experiment prompt is an elicitation asking the user to confirm a call that can start a chaos
+experiment, now or later through a schedule. It reads the OpenAPI spec and asks when the matched
+operation:
+- requires a `*_RUN` privilege;
+- is marked `x-gremlin-can-cause-impact`, unless it also lists `x-gremlin-can-cause-impact-fields`
+  and the request body sends none of them.
+
+It also asks for any non-`GET` call when the spec cannot be loaded or no operation in it matches the
+request.
 
 #### `read_gremlin_api`
 Reads any Gremlin API endpoint with a `GET`. The only API tool marked `readOnlyHint`, so it runs
@@ -366,7 +375,7 @@ without per-call confirmation — it earns that by fixing the method rather than
 Sends a `POST`, to create a resource or start a run. Marked `destructiveHint` despite creating
 rather than destroying: in Gremlin a `POST` is how a chaos experiment starts, so the call adds a
 record and takes down a production dependency. Claude prompting each time is correct.
-- **Parameters:** `path` (required), `pathParams` (optional), `queryParams` (optional), `body` (optional), `confirmExecution` (optional, bypasses the `*_RUN` prompt)
+- **Parameters:** `path` (required), `pathParams` (optional), `queryParams` (optional), `body` (optional), `confirmExecution` (optional, bypasses the experiment prompt)
 
 #### `update_gremlin_api`
 Modifies an existing resource with `PUT` (replace) or `PATCH` (partial).

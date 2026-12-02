@@ -1,6 +1,11 @@
 import type { Histogram } from '@opentelemetry/sdk-metrics';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { GremlinApi, GremlinApiError, isJsonContentTypeHeader } from '../../src/client/gremlin';
+import {
+  GremlinApi,
+  GremlinApiError,
+  isJsonContentTypeHeader,
+  resolveRequestPath,
+} from '../../src/client/gremlin';
 import { DEFAULT_SERVICE_URL } from '../../src/config';
 import type { GremlinCredential } from '../../src/auth/credential';
 import { collectMetrics } from './metric-reader';
@@ -36,6 +41,47 @@ describe('isJsonContentTypeHeader', () => {
   it('is false for null', () => {
     expect(isJsonContentTypeHeader(null)).toBe(false);
   });
+});
+
+describe('resolveRequestPath', () => {
+  const SERVICE_URL = 'https://api.gremlin.com/v1';
+
+  it.each([
+    ['companies/c-1', 'companies/c-1'],
+    ['services/..\\companies\\c-1', 'companies/c-1'],
+    ['services/../companies/c-1', 'companies/c-1'],
+    ['services/%2e%2e/companies/c-1', 'companies/c-1'],
+    ['services/.%2E/companies/c-1', 'companies/c-1'],
+    ['services/./x', 'services/x'],
+    ['services//x', 'services//x'],
+    ['teams/', 'teams/'],
+    ['services/a%2F..%2Fb', 'services/a%2F..%2Fb'],
+  ])('resolves %j to %j', (path, expected) => {
+    expect(resolveRequestPath(SERVICE_URL, path).path).toBe(expected);
+  });
+
+  it('is unchanged by resolving again', () => {
+    for (const path of ['services/..\\companies\\c-1', 'a b/%2e%2e/c', 'services/a%2F..%2Fb']) {
+      const once = resolveRequestPath(SERVICE_URL, path).path;
+      expect(resolveRequestPath(SERVICE_URL, once).path).toBe(once);
+    }
+  });
+
+  it('separates a query string written into the path', () => {
+    expect(resolveRequestPath(SERVICE_URL, 'teams?teamId=t-1')).toEqual({
+      path: 'teams',
+      query: '?teamId=t-1',
+    });
+  });
+
+  it.each(['..', '../teams', 'services/../../teams', 'services/..\\..\\teams', '%2e%2e/teams'])(
+    'refuses %j, which leaves the API base path',
+    path => {
+      expect(() => resolveRequestPath(SERVICE_URL, path)).toThrow(
+        expect.objectContaining({ isInputError: true, message: expect.stringContaining('outside') }),
+      );
+    },
+  );
 });
 
 describe('GremlinApi#execute (backs the read/create/update/delete API tools)', () => {
