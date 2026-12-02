@@ -18,21 +18,38 @@ export type Impact =
   | { kind: 'operation' }
   | { kind: 'fields'; fields: string[] };
 
-function isTemplateSegment(segment: string): boolean {
-  return segment.startsWith('{') && segment.endsWith('}');
+const TEMPLATE_VARIABLE = /\{[^}]+\}/;
+
+// A variable matches any non-empty text, including a `/` decoded from `%2F`: matching more
+// templates only adds reasons to prompt.
+function doesSegmentMatch(templateSegment: string, requestSegment: string): boolean {
+  const pattern = templateSegment
+    .split(TEMPLATE_VARIABLE)
+    .map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('[\\s\\S]+');
+  return new RegExp(`^${pattern}$`).test(requestSegment);
+}
+
+// Control routes on the decoded path. A segment that cannot be decoded matches nothing.
+function decodeSegment(segment: string): string | undefined {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return undefined;
+  }
 }
 
 // An empty request segment matches nothing, since `a//b` and `a/b/` are different routes.
-function doesPathMatchTemplate(requestSegments: string[], templatePath: string): boolean {
+function doesPathMatchTemplate(
+  requestSegments: (string | undefined)[],
+  templatePath: string,
+): boolean {
   const templateSegments = templatePath.replace(/^\//, '').split('/');
   return (
     templateSegments.length === requestSegments.length &&
     templateSegments.every((segment, index) => {
       const requestSegment = requestSegments[index];
-      return (
-        requestSegment.length > 0 &&
-        (isTemplateSegment(segment) || segment === requestSegment)
-      );
+      return requestSegment !== undefined && doesSegmentMatch(segment, requestSegment);
     })
   );
 }
@@ -104,7 +121,7 @@ export function assessImpact(
   body: unknown,
 ): Impact {
   const methodLower = method.toLowerCase();
-  const requestSegments = requestPath.split('/');
+  const requestSegments = requestPath.split('/').map(decodeSegment);
   let hasMatch = false;
   let isOperationImpact = false;
   const runPrivileges = new Set<string>();

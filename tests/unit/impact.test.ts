@@ -127,6 +127,41 @@ describe('assessImpact', () => {
     expect(assessImpact(SPEC, 'POST', 'teams/', {})).toEqual({ kind: 'unmatched' });
   });
 
+  it('matches a literal segment written percent-encoded, as control decodes it', () => {
+    expect(assessImpact(SPEC, 'POST', 'reliability-tests/rt-1/%72uns', undefined)).toEqual({
+      kind: 'runPrivilege',
+      privileges: ['RELIABILITY_TESTS_RUN'],
+    });
+  });
+
+  it('matches an encoded literal against the literal template, not only a variable', () => {
+    const spec: OpenApiSpec = {
+      paths: {
+        '/scenarios/{guid}': { put: {} },
+        '/scenarios/shared': { put: { 'x-gremlin-can-cause-impact': true } },
+      },
+    };
+    expect(assessImpact(spec, 'PUT', 'scenarios/%73hared', undefined)).toEqual({
+      kind: 'operation',
+    });
+  });
+
+  it('does not match a segment that cannot be decoded', () => {
+    expect(assessImpact(SPEC, 'POST', 'reliability-tests/%zz/runs', undefined)).toEqual({
+      kind: 'unmatched',
+    });
+  });
+
+  it('matches a variable that is part of a segment', () => {
+    const spec: OpenApiSpec = {
+      paths: { '/runs/{runNumber}.md': { post: { 'x-gremlin-can-cause-impact': true } } },
+    };
+    expect(assessImpact(spec, 'POST', 'runs/3.md', undefined)).toEqual({ kind: 'operation' });
+    expect(assessImpact(spec, 'POST', 'runs/.md', undefined)).toEqual({ kind: 'unmatched' });
+    // The template's `.` is literal, not a regex wildcard.
+    expect(assessImpact(spec, 'POST', 'runs/3xmd', undefined)).toEqual({ kind: 'unmatched' });
+  });
+
   it('does not match a path with a different number of segments', () => {
     expect(assessImpact(SPEC, 'PUT', 'scenarios/s-1/extra', undefined)).toEqual({
       kind: 'unmatched',
