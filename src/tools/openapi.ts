@@ -193,10 +193,8 @@ function callGremlinApi(
   return (async () => {
     const { path: rawPath, pathParams, queryParams, body, confirmExecution } = args;
 
-    const specPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
-
     // GremlinApi's base URL already ends in the version prefix and buildUrl adds the slash.
-    let resolvedPath = specPath.slice(1);
+    let resolvedPath = rawPath.startsWith('/') ? rawPath.slice(1) : rawPath;
 
     if (pathParams) {
       for (const [key, value] of Object.entries(pathParams)) {
@@ -217,6 +215,7 @@ function callGremlinApi(
 
     // The impact check and the request must both use the path the request is actually sent to.
     const request = resolveRequestPath(api.serviceUrl, resolvedPath);
+    const endpoint = `${method} /${request.path}`;
 
     // Without the spec, whether a write starts an experiment is unknown, and guessing "harmless"
     // is the wrong direction for a call that might. A GET is not prompted for, since that would
@@ -228,7 +227,7 @@ function callGremlinApi(
     } catch (err) {
       assessment = { kind: method === 'GET' ? 'none' : 'specUnavailable' };
       console.error(
-        `Warning: could not load spec to check permissions for ${method} ${specPath}: ${err instanceof Error ? err.message : String(err)}`,
+        `Warning: could not load spec to check permissions for ${endpoint}: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
 
@@ -237,7 +236,7 @@ function callGremlinApi(
       let result;
       try {
         result = await mcpServer.server.elicitInput({
-          message: `${reason} Do you want to proceed?\n\nEndpoint: ${method} ${specPath}`,
+          message: `${reason} Do you want to proceed?\n\nEndpoint: ${endpoint}`,
           requestedSchema: {
             type: 'object',
             properties: {
@@ -255,7 +254,7 @@ function callGremlinApi(
         const msg = err instanceof Error ? err.message : String(err);
         // Fixable by the caller: pass confirmExecution: true instead of relying on elicitation.
         throw new GremlinApiError(
-          `Cannot confirm execution of ${method} ${specPath}: the MCP client does not support ` +
+          `Cannot confirm execution of ${endpoint}: the MCP client does not support ` +
             `interactive prompts (elicitation). ${reason} ` +
             `Pass confirmExecution: true to bypass the prompt and proceed directly. (${msg})`,
           { isInputError: true },

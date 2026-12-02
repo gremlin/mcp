@@ -116,7 +116,7 @@ describe('API tool handlers — privilege elicitation', () => {
     expect(mockServer.server.elicitInput).toHaveBeenCalledOnce();
     const call = mockServer.server.elicitInput.mock.calls[0][0];
     expect(call.message).toContain('EXPERIMENTS_RUN');
-    expect(call.message).toContain('POST /failure-flags/experiments/{id}/run');
+    expect(call.message).toContain('Endpoint: POST /failure-flags/experiments/exp-123/run');
   });
 
   it('proceeds with the API call when the user confirms', async () => {
@@ -378,9 +378,9 @@ describe('API tool handlers — can-cause-impact elicitation', () => {
     await tool.handler({ method: 'PATCH', ...args, body: { prefs: { haltAllMoratorium: false } } });
 
     expect(mockServer.server.elicitInput).toHaveBeenCalledOnce();
-    expect(mockServer.server.elicitInput.mock.calls[0][0].message).toContain(
-      'This request sets prefs.haltAllMoratorium',
-    );
+    const { message } = mockServer.server.elicitInput.mock.calls[0][0];
+    expect(message).toContain('This request sets prefs.haltAllMoratorium');
+    expect(message).toContain('Endpoint: PATCH /companies/c-1');
     expect(mockApi.execute).toHaveBeenCalledWith('PATCH', 'companies/c-1', undefined, {
       prefs: { haltAllMoratorium: false },
     });
