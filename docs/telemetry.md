@@ -58,7 +58,7 @@ resource attributes.
 | `gremlin.mcp.requests.rejected` | Counter | `{request}` | `gremlin.mcp.rejection.reason`, `gremlin.mcp.source.trusted` | Requests refused before reaching a session. Hosted only |
 
 - **`network.transport`:** `pipe` for stdio; `tcp` for hosted, with `network.protocol.name=http`.
-- **`error.type`:** `tool_error` when a tool returns `isError`, or the JSON-RPC error code. A request that gets no response is `cancelled` (by the client), `session_closed` (its session ended first) or `transport_error` (the response could not be sent).
+- **`error.type`:** `tool_error` when a tool returns `isError` or the call names an unknown tool, with no `rpc.response.status_code` either way. Any other JSON-RPC error records its code in both `error.type` and `rpc.response.status_code`. A request that gets no response is `cancelled` (by the client), `session_closed` (its session ended first) or `transport_error` (the response could not be sent).
 - **`gremlin.mcp.session.end_reason`:** `closed`, `reaped` (idle) or `shutdown`.
 - **`gremlin.mcp.rejection.reason`:** `no_token`, `invalid_token`, `subject_mismatch`, `forbidden`, `origin_rejected`, `session_not_found`, `throttled_validation`, `throttled_session`, `at_capacity` or `auth_unavailable`. `no_token` is the normal first step of OAuth discovery.
 - Unknown tool and method names are recorded as `_OTHER`.
