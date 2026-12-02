@@ -16,6 +16,8 @@ export interface Operation {
   requestBody?: RequestBody;
   responses?: Record<string, ApiResponse>;
   security?: Array<Record<string, string[]>>;
+  'x-gremlin-can-cause-impact'?: boolean;
+  'x-gremlin-can-cause-impact-fields'?: unknown;
 }
 
 export interface ApiResponse {

@@ -7,7 +7,7 @@ exports[`client-visible MCP surface > after initialize > answers a _RUN endpoint
   "result": {
     "content": [
       {
-        "text": "Cannot confirm execution of POST /reliability-tests/{id}/runs: the MCP client does not support interactive prompts (elicitation). This endpoint requires the RELIABILITY_TESTS_RUN privilege(s). Pass confirmExecution: true to bypass the prompt and proceed directly. (Client does not support form elicitation.)",
+        "text": "Cannot confirm execution of POST /reliability-tests/rt-1/runs: the MCP client does not support interactive prompts (elicitation). This endpoint requires the RELIABILITY_TESTS_RUN privilege(s), which can trigger live chaos experiments. Pass confirmExecution: true to bypass the prompt and proceed directly. (Client does not support form elicitation.)",
         "type": "text",
       },
     ],
@@ -1107,7 +1107,7 @@ exports[`client-visible MCP surface > asks for confirmation of a _RUN endpoint a
     "params": {
       "message": "This endpoint requires the RELIABILITY_TESTS_RUN privilege(s), which can trigger live chaos experiments. Do you want to proceed?
 
-Endpoint: POST /reliability-tests/{id}/runs",
+Endpoint: POST /reliability-tests/rt-1/runs",
       "mode": "form",
       "requestedSchema": {
         "properties": {
@@ -1154,7 +1154,7 @@ exports[`client-visible MCP surface > asks for confirmation of a _RUN endpoint a
     "params": {
       "message": "This endpoint requires the RELIABILITY_TESTS_RUN privilege(s), which can trigger live chaos experiments. Do you want to proceed?
 
-Endpoint: POST /reliability-tests/{id}/runs",
+Endpoint: POST /reliability-tests/rt-1/runs",
       "mode": "form",
       "requestedSchema": {
         "properties": {
@@ -1203,7 +1203,7 @@ exports[`client-visible MCP surface > asks for confirmation of a _RUN endpoint a
     "params": {
       "message": "This endpoint requires the RELIABILITY_TESTS_RUN privilege(s), which can trigger live chaos experiments. Do you want to proceed?
 
-Endpoint: POST /reliability-tests/{id}/runs",
+Endpoint: POST /reliability-tests/rt-1/runs",
       "mode": "form",
       "requestedSchema": {
         "properties": {
@@ -1252,7 +1252,7 @@ exports[`client-visible MCP surface > asks for confirmation of a _RUN endpoint a
     "params": {
       "message": "This endpoint requires the RELIABILITY_TESTS_RUN privilege(s), which can trigger live chaos experiments. Do you want to proceed?
 
-Endpoint: POST /reliability-tests/{id}/runs",
+Endpoint: POST /reliability-tests/rt-1/runs",
       "mode": "form",
       "requestedSchema": {
         "properties": {
