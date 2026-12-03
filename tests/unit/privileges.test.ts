@@ -601,6 +601,9 @@ describe('API tool handlers — the input_required question', () => {
   it.each<[string, (state: string | undefined) => unknown, Record<string, unknown>]>([
     ['sent unasked, with no question state', () => undefined, RUN],
     ['for a different request', (state) => state, { ...RUN, pathParams: { id: 'exp-other' } }],
+    ['for a request whose URL query differs', (state) => state, { ...RUN, path: `${RUN.path}?dryRun=false` }],
+    ['for a request whose queryParams differ', (state) => state, { ...RUN, queryParams: { teamId: 'team-2' } }],
+    ['for a request whose body differs', (state) => state, { ...RUN, body: { reason: 'other' } }],
   ])('asks again rather than accept an answer %s', async (_label, echo, args) => {
     const mockServer = makeMockServer({ action: 'accept', content: { confirmed: true } });
     const mockApi = makeMockApi();

@@ -586,17 +586,31 @@ describe('MCP HTTP app', () => {
       expect(other.slice(2).every((s) => s === 429)).toBe(true);
     });
 
-    it('forgets validations once they expire', async () => {
+    it('re-validates a credential once its outcome expires', async () => {
       const validate = vi.fn<CredentialValidator>(async () => ok('user-a'));
       harness = await startApp(undefined, validate);
 
       await (await mcpRequest(harness.origin, { token: TOKEN_A })).text();
       vi.setSystemTime(Date.now() + 2 * 60 * 1000);
-      harness.app.reapCaches();
       await (await mcpRequest(harness.origin, { token: TOKEN_A })).text();
       vi.useRealTimers();
 
       expect(validate).toHaveBeenCalledTimes(2);
+    });
+
+    it('forgets a known credential once the hour it is remembered for has passed', async () => {
+      harness = await startApp(undefined, undefined, { GREMLIN_MCP_MAX_VALIDATIONS_PER_MINUTE: '1' });
+      expect((await fromSource(harness.origin, '203.0.113.80', TOKEN_A)).status).toBe(200);
+
+      vi.setSystemTime(Date.now() + 61 * 60 * 1000);
+      harness.app.reapCaches();
+      // A new credential takes the source's one validation for this minute.
+      expect((await fromSource(harness.origin, '203.0.113.80', TOKEN_B)).status).toBe(200);
+      const status = (await fromSource(harness.origin, '203.0.113.80', TOKEN_A)).status;
+      vi.useRealTimers();
+
+      // Still remembered, it would be exempt and get 200; forgotten, it is counted like any other.
+      expect(status).toBe(429);
     });
   });
 
