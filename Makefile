@@ -29,7 +29,7 @@ install: hooks
 
 hooks:
 	git config core.hooksPath .githooks
-	chmod +x .githooks/pre-commit .githooks/pre-push
+	chmod +x .githooks/pre-commit
 
 inspector:
 	npx -y @modelcontextprotocol/inspector npx -y tsx src/main.ts
