@@ -94,6 +94,21 @@ describe('TokenExchanger', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('exchanges again for a token it was told to forget', async () => {
+    // How an exchanged token the API refuses is replaced before its expiry.
+    const fetchMock = stubFetch(() => ({
+      status: 200,
+      body: { access_token: 'gremlin_oat_api', expires_in: 300 },
+    }));
+    const exchanger = new TokenExchanger(CONFIG);
+
+    await exchanger.exchange(SUBJECT);
+    exchanger.forget(SUBJECT);
+    await exchanger.exchange(SUBJECT);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it('exchanges again once the cached token is close to expiry', async () => {
     // A token that dies mid-flight surfaces as a broken tool call, so the margin has to cover a
     // request's round trip.
@@ -236,19 +251,5 @@ describe('TokenExchanger', () => {
     exchanger.reapExpired();
 
     expect(exchanger.size()).toBe(1);
-  });
-
-  it('forgets a token on request', async () => {
-    const fetchMock = stubFetch(() => ({
-      status: 200,
-      body: { access_token: 'gremlin_oat_api', expires_in: 300 },
-    }));
-    const exchanger = new TokenExchanger(CONFIG);
-
-    await exchanger.exchange(SUBJECT);
-    exchanger.forget(SUBJECT);
-    await exchanger.exchange(SUBJECT);
-
-    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

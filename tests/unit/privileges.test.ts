@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { isInputRequiredResult } from '@modelcontextprotocol/server';
 import {
+  type CallContext,
   createCreateGremlinApiTool,
   createReadGremlinApiTool,
   createUpdateGremlinApiTool,
@@ -82,12 +84,32 @@ vi.mock('../../src/openapi/spec-loader', async (importOriginal) => {
 // implementation), so exercising it through create_gremlin_api covers the others. The read tool is
 // checked separately because it must never prompt.
 
-function makeMockServer(elicitResponse: { action: string; content?: Record<string, unknown> }) {
+// The server asks by returning an input_required result; the client answers it and retries the
+// call. `asked` stands in for the person answering.
+function makeMockServer(
+  elicitResponse: { action: string; content?: Record<string, unknown> },
+  { elicitation = true }: { elicitation?: boolean } = {},
+) {
   return {
-    server: {
-      elicitInput: vi.fn().mockResolvedValue(elicitResponse),
-    },
+    asked: vi.fn((_params: { message: string }) => elicitResponse),
+    envelope: { 'io.modelcontextprotocol/clientCapabilities': elicitation ? { elicitation: {} } : {} },
   };
+}
+
+/** Calls a tool as a 2026-07-28 client does: answers an input_required result, then retries. */
+async function callTool(
+  tool: { handler: (args: never, ctx?: CallContext) => Promise<unknown> },
+  client: ReturnType<typeof makeMockServer>,
+  args: Record<string, unknown>,
+) {
+  const first = await tool.handler(args as never, { mcpReq: { envelope: client.envelope } });
+  if (!isInputRequiredResult(first)) return first;
+  const request = first.inputRequests?.confirm as { method: string; params: { message: string } };
+  expect(request.method).toBe('elicitation/create');
+  const answer = client.asked(request.params);
+  return tool.handler(args as never, {
+    mcpReq: { envelope: client.envelope, inputResponses: { confirm: answer }, requestState: () => first.requestState },
+  });
 }
 
 function makeMockApi() {
@@ -105,16 +127,16 @@ describe('API tool handlers — privilege elicitation', () => {
   it('prompts for confirmation when the endpoint requires a _RUN privilege', async () => {
     const mockServer = makeMockServer({ action: 'accept', content: { confirmed: true } });
     const mockApi = makeMockApi();
-    const tool = createCreateGremlinApiTool(mockApi as never, mockServer as never);
+    const tool = createCreateGremlinApiTool(mockApi as never);
 
-    await tool.handler({
+    await callTool(tool, mockServer, {
       path: '/failure-flags/experiments/{id}/run',
       pathParams: { id: 'exp-123' },
       queryParams: { teamId: 'team-1' },
     });
 
-    expect(mockServer.server.elicitInput).toHaveBeenCalledOnce();
-    const call = mockServer.server.elicitInput.mock.calls[0][0];
+    expect(mockServer.asked).toHaveBeenCalledOnce();
+    const call = mockServer.asked.mock.calls[0][0];
     expect(call.message).toContain('EXPERIMENTS_RUN');
     expect(call.message).toContain('Endpoint: POST /failure-flags/experiments/exp-123/run');
   });
@@ -122,9 +144,9 @@ describe('API tool handlers — privilege elicitation', () => {
   it('proceeds with the API call when the user confirms', async () => {
     const mockServer = makeMockServer({ action: 'accept', content: { confirmed: true } });
     const mockApi = makeMockApi();
-    const tool = createCreateGremlinApiTool(mockApi as never, mockServer as never);
+    const tool = createCreateGremlinApiTool(mockApi as never);
 
-    await tool.handler({
+    await callTool(tool, mockServer, {
       path: '/failure-flags/experiments/{id}/run',
       pathParams: { id: 'exp-123' },
       queryParams: { teamId: 'team-1' },
@@ -136,10 +158,10 @@ describe('API tool handlers — privilege elicitation', () => {
   it('throws and does NOT call the API when the user declines (confirmed: false)', async () => {
     const mockServer = makeMockServer({ action: 'accept', content: { confirmed: false } });
     const mockApi = makeMockApi();
-    const tool = createCreateGremlinApiTool(mockApi as never, mockServer as never);
+    const tool = createCreateGremlinApiTool(mockApi as never);
 
     await expect(
-      tool.handler({
+      callTool(tool, mockServer, {
         path: '/failure-flags/experiments/{id}/run',
         pathParams: { id: 'exp-123' },
         queryParams: { teamId: 'team-1' },
@@ -152,10 +174,10 @@ describe('API tool handlers — privilege elicitation', () => {
   it('throws and does NOT call the API when the user dismisses the dialog (action: decline)', async () => {
     const mockServer = makeMockServer({ action: 'decline' });
     const mockApi = makeMockApi();
-    const tool = createCreateGremlinApiTool(mockApi as never, mockServer as never);
+    const tool = createCreateGremlinApiTool(mockApi as never);
 
     await expect(
-      tool.handler({
+      callTool(tool, mockServer, {
         path: '/failure-flags/experiments/{id}/run',
         pathParams: { id: 'exp-123' },
         queryParams: { teamId: 'team-1' },
@@ -165,29 +187,74 @@ describe('API tool handlers — privilege elicitation', () => {
     expect(mockApi.execute).not.toHaveBeenCalled();
   });
 
+  it('does NOT call the API when the answer is a truthy non-boolean (confirmed: "false")', async () => {
+    const mockServer = makeMockServer({ action: 'accept', content: { confirmed: 'false' } });
+    const mockApi = makeMockApi();
+    const tool = createCreateGremlinApiTool(mockApi as never);
+
+    await expect(
+      callTool(tool, mockServer, {
+        path: '/failure-flags/experiments/{id}/run',
+        pathParams: { id: 'exp-123' },
+      }),
+    ).rejects.toThrow('Execution cancelled');
+
+    expect(mockApi.execute).not.toHaveBeenCalled();
+  });
+
+  it('holds a decline even when the retry finds the write harmless', async () => {
+    // Asked because the spec could not be loaded; by the retry it has loaded and says no impact.
+    vi.mocked(specLoader.getSpec).mockRejectedValueOnce(new Error('spec down'));
+    const mockServer = makeMockServer({ action: 'decline' });
+    const mockApi = makeMockApi();
+    const tool = createCreateGremlinApiTool(mockApi as never);
+
+    await expect(callTool(tool, mockServer, { path: '/failure-flags/experiments' })).rejects.toThrow(
+      'Execution cancelled',
+    );
+
+    expect(mockServer.asked).toHaveBeenCalledOnce();
+    expect(mockApi.execute).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['URL elicitation only', { url: {} }, false],
+    ['form elicitation', { form: {} }, true],
+    ['both modes', { form: {}, url: {} }, true],
+  ])('with %s, asks only if the client can answer a form', async (_name, elicitation, asks) => {
+    const mockApi = makeMockApi();
+    const tool = createCreateGremlinApiTool(mockApi as never);
+    const args = { path: '/failure-flags/experiments/{id}/run', pathParams: { id: 'exp-123' } };
+    const ctx = { mcpReq: { envelope: { 'io.modelcontextprotocol/clientCapabilities': { elicitation } } } };
+
+    const result = tool.handler(args as never, ctx);
+
+    if (asks) {
+      expect(isInputRequiredResult(await result)).toBe(true);
+    } else {
+      await expect(result).rejects.toThrow('Pass confirmExecution: true');
+    }
+    expect(mockApi.execute).not.toHaveBeenCalled();
+  });
+
   it('skips elicitation entirely for endpoints without _RUN privileges', async () => {
     const mockServer = makeMockServer({ action: 'accept', content: { confirmed: true } });
     const mockApi = makeMockApi();
-    const tool = createReadGremlinApiTool(mockApi as never, mockServer as never);
+    const tool = createReadGremlinApiTool(mockApi as never);
 
-    await tool.handler({ path: '/failure-flags/experiments' });
+    await callTool(tool, mockServer, { path: '/failure-flags/experiments' });
 
-    expect(mockServer.server.elicitInput).not.toHaveBeenCalled();
+    expect(mockServer.asked).not.toHaveBeenCalled();
     expect(mockApi.execute).toHaveBeenCalledOnce();
   });
 
-  it('blocks the call when elicitInput throws (e.g. client does not support elicitation)', async () => {
-    // Claude Desktop raises MCP error -32601 when elicitation is unsupported.
-    const mockServer = {
-      server: {
-        elicitInput: vi.fn().mockRejectedValue(new Error('MCP error -32601: Method not found')),
-      },
-    };
+  it('blocks the call when the client does not support elicitation', async () => {
+    const mockServer = makeMockServer({ action: 'accept' }, { elicitation: false });
     const mockApi = makeMockApi();
-    const tool = createCreateGremlinApiTool(mockApi as never, mockServer as never);
+    const tool = createCreateGremlinApiTool(mockApi as never);
 
     await expect(
-      tool.handler({
+      callTool(tool, mockServer, {
         path: '/failure-flags/experiments/{id}/run',
         pathParams: { id: 'exp-123' },
         queryParams: { teamId: 'team-1' },
@@ -198,14 +265,10 @@ describe('API tool handlers — privilege elicitation', () => {
   });
 
   it('error message hints at confirmExecution when elicitation is unsupported', async () => {
-    const mockServer = {
-      server: {
-        elicitInput: vi.fn().mockRejectedValue(new Error('MCP error -32601: Method not found')),
-      },
-    };
-    const tool = createCreateGremlinApiTool(makeMockApi() as never, mockServer as never);
+    const mockServer = makeMockServer({ action: 'accept' }, { elicitation: false });
+    const tool = createCreateGremlinApiTool(makeMockApi() as never);
 
-    const err = await tool.handler({
+    const err = await callTool(tool, mockServer, {
       path: '/failure-flags/experiments/{id}/run',
       pathParams: { id: 'exp-123' },
       queryParams: { teamId: 'team-1' },
@@ -217,64 +280,64 @@ describe('API tool handlers — privilege elicitation', () => {
   it('skips elicitation and proceeds when confirmExecution is true', async () => {
     const mockServer = makeMockServer({ action: 'accept', content: { confirmed: true } });
     const mockApi = makeMockApi();
-    const tool = createCreateGremlinApiTool(mockApi as never, mockServer as never);
+    const tool = createCreateGremlinApiTool(mockApi as never);
 
-    await tool.handler({
+    await callTool(tool, mockServer, {
       path: '/failure-flags/experiments/{id}/run',
       pathParams: { id: 'exp-123' },
       queryParams: { teamId: 'team-1' },
       confirmExecution: true,
     });
 
-    expect(mockServer.server.elicitInput).not.toHaveBeenCalled();
+    expect(mockServer.asked).not.toHaveBeenCalled();
     expect(mockApi.execute).toHaveBeenCalledOnce();
   });
 
   it('does not skip elicitation when confirmExecution is false', async () => {
     const mockServer = makeMockServer({ action: 'accept', content: { confirmed: true } });
     const mockApi = makeMockApi();
-    const tool = createCreateGremlinApiTool(mockApi as never, mockServer as never);
+    const tool = createCreateGremlinApiTool(mockApi as never);
 
-    await tool.handler({
+    await callTool(tool, mockServer, {
       path: '/failure-flags/experiments/{id}/run',
       pathParams: { id: 'exp-123' },
       queryParams: { teamId: 'team-1' },
       confirmExecution: false,
     });
 
-    expect(mockServer.server.elicitInput).toHaveBeenCalledOnce();
+    expect(mockServer.asked).toHaveBeenCalledOnce();
   });
 
   it('skips elicitation for endpoints with only non-_RUN permissions', async () => {
     const mockServer = makeMockServer({ action: 'accept', content: { confirmed: true } });
     const mockApi = makeMockApi();
-    const tool = createCreateGremlinApiTool(mockApi as never, mockServer as never);
+    const tool = createCreateGremlinApiTool(mockApi as never);
 
     // POST /failure-flags/experiments requires EXPERIMENTS_WRITE, not a _RUN permission
-    await tool.handler({ method: 'POST', path: '/failure-flags/experiments', body: {} });
+    await callTool(tool, mockServer, { method: 'POST', path: '/failure-flags/experiments', body: {} });
 
-    expect(mockServer.server.elicitInput).not.toHaveBeenCalled();
+    expect(mockServer.asked).not.toHaveBeenCalled();
     expect(mockApi.execute).toHaveBeenCalledOnce();
   });
 
   it('prompts for a _RUN endpoint addressed by its concrete path', async () => {
     const mockServer = makeMockServer({ action: 'accept', content: { confirmed: true } });
-    const tool = createCreateGremlinApiTool(makeMockApi() as never, mockServer as never);
+    const tool = createCreateGremlinApiTool(makeMockApi() as never);
 
-    await tool.handler({ path: '/failure-flags/experiments/exp-123/run' });
+    await callTool(tool, mockServer, { path: '/failure-flags/experiments/exp-123/run' });
 
-    expect(mockServer.server.elicitInput).toHaveBeenCalledOnce();
-    expect(mockServer.server.elicitInput.mock.calls[0][0].message).toContain('EXPERIMENTS_RUN');
+    expect(mockServer.asked).toHaveBeenCalledOnce();
+    expect(mockServer.asked.mock.calls[0][0].message).toContain('EXPERIMENTS_RUN');
   });
 
   it('prompts for a write that matches no endpoint in the spec', async () => {
     const mockServer = makeMockServer({ action: 'accept', content: { confirmed: true } });
-    const tool = createCreateGremlinApiTool(makeMockApi() as never, mockServer as never);
+    const tool = createCreateGremlinApiTool(makeMockApi() as never);
 
-    await tool.handler({ path: '/no/such/endpoint' });
+    await callTool(tool, mockServer, { path: '/no/such/endpoint' });
 
-    expect(mockServer.server.elicitInput).toHaveBeenCalledOnce();
-    expect(mockServer.server.elicitInput.mock.calls[0][0].message).toContain(
+    expect(mockServer.asked).toHaveBeenCalledOnce();
+    expect(mockServer.asked.mock.calls[0][0].message).toContain(
       'No endpoint in the Gremlin API spec matches this request',
     );
   });
@@ -282,13 +345,13 @@ describe('API tool handlers — privilege elicitation', () => {
   it('rejects unresolved path variables before prompting', async () => {
     const mockServer = makeMockServer({ action: 'accept', content: { confirmed: true } });
     const mockApi = makeMockApi();
-    const tool = createCreateGremlinApiTool(mockApi as never, mockServer as never);
+    const tool = createCreateGremlinApiTool(mockApi as never);
 
-    await expect(tool.handler({ path: '/failure-flags/experiments/{id}/run' })).rejects.toThrow(
+    await expect(callTool(tool, mockServer, { path: '/failure-flags/experiments/{id}/run' })).rejects.toThrow(
       'unresolved template variables',
     );
 
-    expect(mockServer.server.elicitInput).not.toHaveBeenCalled();
+    expect(mockServer.asked).not.toHaveBeenCalled();
     expect(mockApi.execute).not.toHaveBeenCalled();
   });
 });
@@ -303,17 +366,17 @@ describe('API tool handlers — can-cause-impact elicitation', () => {
   it('prompts for an endpoint marked as able to cause impact', async () => {
     const mockServer = makeMockServer({ action: 'accept', content: { confirmed: true } });
     const mockApi = makeMockApi();
-    const tool = createUpdateGremlinApiTool(mockApi as never, mockServer as never);
+    const tool = createUpdateGremlinApiTool(mockApi as never);
 
-    await tool.handler({
+    await callTool(tool, mockServer, {
       method: 'PUT',
       path: '/scenarios/{guid}',
       pathParams: { guid: 's-1' },
       body: { name: 'n' },
     });
 
-    expect(mockServer.server.elicitInput).toHaveBeenCalledOnce();
-    expect(mockServer.server.elicitInput.mock.calls[0][0].message).toContain(
+    expect(mockServer.asked).toHaveBeenCalledOnce();
+    expect(mockServer.asked.mock.calls[0][0].message).toContain(
       'This endpoint can start a live chaos experiment, now or later through a schedule.',
     );
     expect(mockApi.execute).toHaveBeenCalledOnce();
@@ -321,17 +384,17 @@ describe('API tool handlers — can-cause-impact elicitation', () => {
 
   it('prompts, naming the field, for a body that sends an impact field', async () => {
     const mockServer = makeMockServer({ action: 'accept', content: { confirmed: true } });
-    const tool = createUpdateGremlinApiTool(makeMockApi() as never, mockServer as never);
+    const tool = createUpdateGremlinApiTool(makeMockApi() as never);
 
-    await tool.handler({
+    await callTool(tool, mockServer, {
       method: 'PATCH',
       path: '/services/{serviceId}',
       pathParams: { serviceId: 'svc-1' },
       body: { name: 'n', scheduleSettings: {} },
     });
 
-    expect(mockServer.server.elicitInput).toHaveBeenCalledOnce();
-    expect(mockServer.server.elicitInput.mock.calls[0][0].message).toContain(
+    expect(mockServer.asked).toHaveBeenCalledOnce();
+    expect(mockServer.asked.mock.calls[0][0].message).toContain(
       'This request sets scheduleSettings',
     );
   });
@@ -339,26 +402,26 @@ describe('API tool handlers — can-cause-impact elicitation', () => {
   it('does not prompt for a body that sends none of the impact fields', async () => {
     const mockServer = makeMockServer({ action: 'accept', content: { confirmed: true } });
     const mockApi = makeMockApi();
-    const tool = createUpdateGremlinApiTool(mockApi as never, mockServer as never);
+    const tool = createUpdateGremlinApiTool(mockApi as never);
 
-    await tool.handler({
+    await callTool(tool, mockServer, {
       method: 'PATCH',
       path: '/services/{serviceId}',
       pathParams: { serviceId: 'svc-1' },
       body: { name: 'n' },
     });
 
-    expect(mockServer.server.elicitInput).not.toHaveBeenCalled();
+    expect(mockServer.asked).not.toHaveBeenCalled();
     expect(mockApi.execute).toHaveBeenCalledOnce();
   });
 
   it('blocks the call when declined', async () => {
     const mockServer = makeMockServer({ action: 'decline' });
     const mockApi = makeMockApi();
-    const tool = createUpdateGremlinApiTool(mockApi as never, mockServer as never);
+    const tool = createUpdateGremlinApiTool(mockApi as never);
 
     await expect(
-      tool.handler({ method: 'PUT', path: '/scenarios/s-1', body: { name: 'n' } }),
+      callTool(tool, mockServer, { method: 'PUT', path: '/scenarios/s-1', body: { name: 'n' } }),
     ).rejects.toThrow('Execution cancelled');
 
     expect(mockApi.execute).not.toHaveBeenCalled();
@@ -373,12 +436,12 @@ describe('API tool handlers — can-cause-impact elicitation', () => {
   ])('checks and sends the route the URL resolves to, given %s', async (_label, args) => {
     const mockServer = makeMockServer({ action: 'accept', content: { confirmed: true } });
     const mockApi = makeMockApi();
-    const tool = createUpdateGremlinApiTool(mockApi as never, mockServer as never);
+    const tool = createUpdateGremlinApiTool(mockApi as never);
 
-    await tool.handler({ method: 'PATCH', ...args, body: { prefs: { haltAllMoratorium: false } } });
+    await callTool(tool, mockServer, { method: 'PATCH', ...args, body: { prefs: { haltAllMoratorium: false } } });
 
-    expect(mockServer.server.elicitInput).toHaveBeenCalledOnce();
-    const { message } = mockServer.server.elicitInput.mock.calls[0][0];
+    expect(mockServer.asked).toHaveBeenCalledOnce();
+    const { message } = mockServer.asked.mock.calls[0][0];
     expect(message).toContain('This request sets prefs.haltAllMoratorium');
     expect(message).toContain('Endpoint: PATCH /companies/c-1');
     expect(mockApi.execute).toHaveBeenCalledWith('PATCH', 'companies/c-1', undefined, {
@@ -389,10 +452,10 @@ describe('API tool handlers — can-cause-impact elicitation', () => {
   it.each(['.', '..'])('refuses a path parameter of %j, without prompting', async value => {
     const mockServer = makeMockServer({ action: 'accept', content: { confirmed: true } });
     const mockApi = makeMockApi();
-    const tool = createUpdateGremlinApiTool(mockApi as never, mockServer as never);
+    const tool = createUpdateGremlinApiTool(mockApi as never);
 
     await expect(
-      tool.handler({
+      callTool(tool, mockServer, {
         method: 'PATCH',
         path: '/services/{serviceId}/companies/c-1',
         pathParams: { serviceId: value },
@@ -400,33 +463,28 @@ describe('API tool handlers — can-cause-impact elicitation', () => {
       }),
     ).rejects.toThrow(`Path parameter serviceId cannot be "${value}"`);
 
-    expect(mockServer.server.elicitInput).not.toHaveBeenCalled();
+    expect(mockServer.asked).not.toHaveBeenCalled();
     expect(mockApi.execute).not.toHaveBeenCalled();
   });
 
   it('refuses a path that resolves outside the API, without prompting', async () => {
     const mockServer = makeMockServer({ action: 'accept', content: { confirmed: true } });
     const mockApi = makeMockApi();
-    const tool = createUpdateGremlinApiTool(mockApi as never, mockServer as never);
+    const tool = createUpdateGremlinApiTool(mockApi as never);
 
     await expect(
-      tool.handler({ method: 'PATCH', path: 'services/..\\..\\companies\\c-1', body: {} }),
+      callTool(tool, mockServer, { method: 'PATCH', path: 'services/..\\..\\companies\\c-1', body: {} }),
     ).rejects.toThrow('outside the Gremlin API');
 
-    expect(mockServer.server.elicitInput).not.toHaveBeenCalled();
+    expect(mockServer.asked).not.toHaveBeenCalled();
     expect(mockApi.execute).not.toHaveBeenCalled();
   });
 
   it('gives the reason when the client cannot elicit', async () => {
-    const mockServer = {
-      server: {
-        elicitInput: vi.fn().mockRejectedValue(new Error('MCP error -32601: Method not found')),
-      },
-    };
-    const tool = createUpdateGremlinApiTool(makeMockApi() as never, mockServer as never);
+    const mockServer = makeMockServer({ action: 'accept' }, { elicitation: false });
+    const tool = createUpdateGremlinApiTool(makeMockApi() as never);
 
-    const err = await tool
-      .handler({ method: 'PATCH', path: '/services/svc-1', body: { scheduleSettings: null } })
+    const err = await callTool(tool, mockServer, { method: 'PATCH', path: '/services/svc-1', body: { scheduleSettings: null } })
       .catch((e: unknown) => e);
 
     expect(err instanceof Error && err.message).toContain('This request sets scheduleSettings');
@@ -449,12 +507,12 @@ describe('API tool handlers — when the spec cannot be loaded', () => {
     vi.mocked(specLoader.getSpec).mockRejectedValueOnce(new Error('spec unreachable'));
     const mockServer = makeMockServer({ action: 'accept', content: { confirmed: true } });
     const mockApi = makeMockApi();
-    const tool = createCreateGremlinApiTool(mockApi as never, mockServer as never);
+    const tool = createCreateGremlinApiTool(mockApi as never);
 
-    await tool.handler({ path: '/some/endpoint' });
+    await callTool(tool, mockServer, { path: '/some/endpoint' });
 
-    expect(mockServer.server.elicitInput).toHaveBeenCalledOnce();
-    expect(mockServer.server.elicitInput.mock.calls[0][0].message).toContain(
+    expect(mockServer.asked).toHaveBeenCalledOnce();
+    expect(mockServer.asked.mock.calls[0][0].message).toContain(
       'could not be loaded',
     );
     expect(mockApi.execute).toHaveBeenCalledOnce();
@@ -464,9 +522,9 @@ describe('API tool handlers — when the spec cannot be loaded', () => {
     vi.mocked(specLoader.getSpec).mockRejectedValueOnce(new Error('spec unreachable'));
     const mockServer = makeMockServer({ action: 'decline' });
     const mockApi = makeMockApi();
-    const tool = createCreateGremlinApiTool(mockApi as never, mockServer as never);
+    const tool = createCreateGremlinApiTool(mockApi as never);
 
-    await expect(tool.handler({ path: '/some/endpoint' })).rejects.toThrow(
+    await expect(callTool(tool, mockServer, { path: '/some/endpoint' })).rejects.toThrow(
       /Execution cancelled/,
     );
     expect(mockApi.execute).not.toHaveBeenCalled();
@@ -477,11 +535,90 @@ describe('API tool handlers — when the spec cannot be loaded', () => {
     vi.mocked(specLoader.getSpec).mockRejectedValueOnce(new Error('spec unreachable'));
     const mockServer = makeMockServer({ action: 'accept', content: { confirmed: true } });
     const mockApi = makeMockApi();
-    const tool = createReadGremlinApiTool(mockApi as never, mockServer as never);
+    const tool = createReadGremlinApiTool(mockApi as never);
 
-    await tool.handler({ path: '/some/endpoint' });
+    await callTool(tool, mockServer, { path: '/some/endpoint' });
 
-    expect(mockServer.server.elicitInput).not.toHaveBeenCalled();
+    expect(mockServer.asked).not.toHaveBeenCalled();
     expect(mockApi.execute).toHaveBeenCalledOnce();
+  });
+});
+
+
+describe('API tool handlers — the input_required question', () => {
+  const RUN = {
+    path: '/failure-flags/experiments/{id}/run',
+    pathParams: { id: 'exp-123' },
+    queryParams: { teamId: 'team-1' },
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('is returned without sending the request', async () => {
+    const mockServer = makeMockServer({ action: 'accept', content: { confirmed: true } });
+    const mockApi = makeMockApi();
+    const tool = createCreateGremlinApiTool(mockApi as never);
+
+    const result = await tool.handler(RUN, { mcpReq: { envelope: mockServer.envelope } });
+
+    expect(result).toMatchObject({
+      resultType: 'input_required',
+      inputRequests: {
+        confirm: {
+          method: 'elicitation/create',
+          params: {
+            message: expect.stringContaining('Endpoint: POST /failure-flags/experiments/exp-123/run'),
+            requestedSchema: { properties: { confirmed: { type: 'boolean' } }, required: ['confirmed'] },
+          },
+        },
+      },
+    });
+    expect(mockApi.execute).not.toHaveBeenCalled();
+  });
+
+  async function stateFor(tool: { handler: (args: never, ctx?: CallContext) => Promise<unknown> }, args: object, envelope: Record<string, unknown>) {
+    const first = (await tool.handler(args as never, { mcpReq: { envelope } })) as { requestState?: string };
+    return first.requestState;
+  }
+
+  it.each<[string, Record<string, unknown>]>([
+    ['with something other than an elicitation', { roots: [] }],
+    ['declining, whatever its content says', { action: 'decline', content: { confirmed: true } }],
+  ])('cancels when the retry answers %s', async (_label, answer) => {
+    const mockServer = makeMockServer({ action: 'accept', content: { confirmed: true } });
+    const mockApi = makeMockApi();
+    const tool = createCreateGremlinApiTool(mockApi as never);
+    const state = await stateFor(tool, RUN, mockServer.envelope);
+
+    await expect(
+      tool.handler(RUN, { mcpReq: { envelope: mockServer.envelope, inputResponses: { confirm: answer }, requestState: () => state } }),
+    ).rejects.toThrow('Execution cancelled');
+    expect(mockApi.execute).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, (state: string | undefined) => unknown, Record<string, unknown>]>([
+    ['sent unasked, with no question state', () => undefined, RUN],
+    ['for a different request', (state) => state, { ...RUN, pathParams: { id: 'exp-other' } }],
+    ['for a request whose URL query differs', (state) => state, { ...RUN, path: `${RUN.path}?dryRun=false` }],
+    ['for a request whose queryParams differ', (state) => state, { ...RUN, queryParams: { teamId: 'team-2' } }],
+    ['for a request whose body differs', (state) => state, { ...RUN, body: { reason: 'other' } }],
+  ])('asks again rather than accept an answer %s', async (_label, echo, args) => {
+    const mockServer = makeMockServer({ action: 'accept', content: { confirmed: true } });
+    const mockApi = makeMockApi();
+    const tool = createCreateGremlinApiTool(mockApi as never);
+    const state = await stateFor(tool, RUN, mockServer.envelope);
+
+    const result = await tool.handler(args as never, {
+      mcpReq: {
+        envelope: mockServer.envelope,
+        inputResponses: { confirm: { action: 'accept', content: { confirmed: true } } },
+        requestState: () => echo(state),
+      },
+    });
+
+    expect(result).toMatchObject({ resultType: 'input_required' });
+    expect(mockApi.execute).not.toHaveBeenCalled();
   });
 });

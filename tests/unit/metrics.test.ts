@@ -68,23 +68,24 @@ describe('observeOperations', () => {
   }
 
   it('records each request with the semantic-convention buckets and attributes', async () => {
-    mcp.request(1, 'initialize');
-    await mcp.result(1, { protocolVersion: '2025-06-18' });
-    mcp.request(2, 'tools/call', { name: KNOWN_TOOL });
+    const _meta = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' };
+    mcp.request(1, 'tools/list', { _meta });
+    await mcp.result(1, { tools: [] });
+    mcp.request(2, 'tools/call', { name: KNOWN_TOOL, _meta });
     await mcp.result(2, { content: [] });
 
     const [point] = await collected.points(OPERATION_DURATION);
     expect((point.value as Histogram).buckets.boundaries).toEqual(SPEC_BUCKETS);
     expect(await operations()).toEqual([
       {
-        'mcp.method.name': 'initialize',
-        'mcp.protocol.version': '2025-06-18',
+        'mcp.method.name': 'tools/list',
+        'mcp.protocol.version': '2026-07-28',
         'network.transport': 'tcp',
         'network.protocol.name': 'http',
       },
       {
         'mcp.method.name': 'tools/call',
-        'mcp.protocol.version': '2025-06-18',
+        'mcp.protocol.version': '2026-07-28',
         'gen_ai.tool.name': KNOWN_TOOL,
         'gen_ai.operation.name': 'execute_tool',
         'network.transport': 'tcp',
@@ -93,19 +94,7 @@ describe('observeOperations', () => {
     ]);
   });
 
-  it('labels every request in a 2025 session with the client name from initialize', async () => {
-    mcp.request(1, 'initialize', { clientInfo: { name: 'claude-code', version: '2.1.0' } });
-    await mcp.result(1, { protocolVersion: '2025-06-18' });
-    mcp.request(2, 'tools/list');
-    await mcp.result(2, { tools: [] });
-
-    expect(await operations()).toEqual([
-      expect.objectContaining({ 'mcp.method.name': 'initialize', 'user_agent.name': 'claude-code' }),
-      expect.objectContaining({ 'mcp.method.name': 'tools/list', 'user_agent.name': 'claude-code' }),
-    ]);
-  });
-
-  it('labels a 2026-07-28 request with the client name from its _meta', async () => {
+  it('labels a request with the client name from its _meta', async () => {
     mcp.request(1, 'tools/list', {
       _meta: { 'io.modelcontextprotocol/clientInfo': { name: 'cursor', version: '1.0.0' } },
     });
@@ -115,8 +104,8 @@ describe('observeOperations', () => {
   });
 
   it('leaves the client name off when the client sends none', async () => {
-    mcp.request(1, 'initialize', { clientInfo: { version: '1.0.0' } });
-    await mcp.result(1, { protocolVersion: '2025-06-18' });
+    mcp.request(1, 'tools/list', { _meta: { 'io.modelcontextprotocol/clientInfo': { version: '1.0.0' } } });
+    await mcp.result(1, { tools: [] });
     mcp.request(2, 'tools/list', { _meta: { 'io.modelcontextprotocol/clientInfo': 'not-an-object' } });
     await mcp.result(2, { tools: [] });
 
@@ -126,8 +115,10 @@ describe('observeOperations', () => {
   });
 
   it('cuts a long client name to 64 characters', async () => {
-    mcp.request(1, 'initialize', { clientInfo: { name: 'x'.repeat(100), version: '1.0.0' } });
-    await mcp.result(1, { protocolVersion: '2025-06-18' });
+    mcp.request(1, 'tools/list', {
+      _meta: { 'io.modelcontextprotocol/clientInfo': { name: 'x'.repeat(100), version: '1.0.0' } },
+    });
+    await mcp.result(1, { tools: [] });
 
     expect(await operations()).toEqual([expect.objectContaining({ 'user_agent.name': 'x'.repeat(64) })]);
   });
@@ -138,6 +129,16 @@ describe('observeOperations', () => {
 
     expect(await operations()).toEqual([
       expect.objectContaining({ 'gen_ai.tool.name': KNOWN_TOOL, 'error.type': 'tool_error' }),
+    ]);
+  });
+
+  it('records any other error on a call to an unknown tool by its code', async () => {
+    // An unsupported-revision refusal comes before any server is built, so no tool is known yet.
+    mcp.request(1, 'tools/call', { name: 'not-a-tool' });
+    await mcp.error(1, -32022);
+
+    expect(await operations()).toEqual([
+      expect.objectContaining({ 'gen_ai.tool.name': '_OTHER', 'error.type': '-32022', 'rpc.response.status_code': '-32022' }),
     ]);
   });
 
@@ -163,6 +164,19 @@ describe('observeOperations', () => {
         'rpc.response.status_code': '-32601',
       }),
     );
+  });
+
+  it('names a tool registered after its call arrived, as the first call to a new hosted process is', async () => {
+    const registered = new Set<string>();
+    const tracker = createMcpMetrics('http').operations((name) => registered.has(name));
+
+    tracker.received({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: KNOWN_TOOL } });
+    registered.add(KNOWN_TOOL);
+    tracker.sent({ jsonrpc: '2.0', id: 1, error: { code: -32603, message: 'failed' } });
+
+    expect(await operations()).toEqual([
+      expect.objectContaining({ 'gen_ai.tool.name': KNOWN_TOOL, 'error.type': '-32603' }),
+    ]);
   });
 
   it('records the JSON-RPC code for any other failed tool call, as v1 did', async () => {
@@ -249,6 +263,18 @@ describe('observeOperations', () => {
     delivered();
     await sending;
     expect(await operations()).toEqual([expect.not.objectContaining({ 'error.type': expect.anything() })]);
+  });
+
+  it('labels a 2026-07-28 request with the revision its envelope names', async () => {
+    mcp.request(1, 'tools/call', {
+      name: KNOWN_TOOL,
+      _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' },
+    });
+    await mcp.result(1, { content: [] });
+
+    expect(await operations()).toEqual([
+      expect.objectContaining({ 'mcp.protocol.version': '2026-07-28', 'gen_ai.tool.name': KNOWN_TOOL }),
+    ]);
   });
 
   it('records a response the transport failed to send as transport_error, and still fails the send', async () => {

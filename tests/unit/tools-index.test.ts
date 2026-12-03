@@ -35,7 +35,6 @@ function makeFakeServer() {
       registerTool: (name: string, _config: any, handler: any) => {
         handlers.set(name, handler);
       },
-      server: { elicitInput: vi.fn() },
     },
     get(name: string) {
       const handler = handlers.get(name);

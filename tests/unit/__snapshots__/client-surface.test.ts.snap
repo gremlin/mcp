@@ -1,17 +1,24 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`client-visible MCP surface > after initialize > answers a _RUN endpoint from a client without elicitation the same way 1`] = `
+exports[`client-visible MCP surface > answers a _RUN endpoint from a client without elicitation 1`] = `
 {
   "id": "<request id>",
   "jsonrpc": "2.0",
   "result": {
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "Gremlin Inc Server",
+        "version": "<SERVER_VERSION>",
+      },
+    },
     "content": [
       {
-        "text": "Cannot confirm execution of POST /reliability-tests/rt-1/runs: the MCP client does not support interactive prompts (elicitation). This endpoint requires the RELIABILITY_TESTS_RUN privilege(s), which can trigger live chaos experiments. Pass confirmExecution: true to bypass the prompt and proceed directly. (Client does not support form elicitation.)",
+        "text": "Cannot confirm execution of POST /reliability-tests/rt-1/runs: the MCP client does not support interactive prompts (elicitation). This endpoint requires the RELIABILITY_TESTS_RUN privilege(s), which can trigger live chaos experiments. Pass confirmExecution: true to bypass the prompt and proceed directly.",
         "type": "text",
       },
     ],
     "isError": true,
+    "resultType": "complete",
     "structuredContent": {
       "isInputError": true,
     },
@@ -19,11 +26,17 @@ exports[`client-visible MCP surface > after initialize > answers a _RUN endpoint
 }
 `;
 
-exports[`client-visible MCP surface > after initialize > answers a _RUN endpoint with confirmExecution the same way 1`] = `
+exports[`client-visible MCP surface > answers a _RUN endpoint with confirmExecution 1`] = `
 {
   "id": "<request id>",
   "jsonrpc": "2.0",
   "result": {
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "Gremlin Inc Server",
+        "version": "<SERVER_VERSION>",
+      },
+    },
     "content": [
       {
         "text": "{
@@ -32,15 +45,22 @@ exports[`client-visible MCP surface > after initialize > answers a _RUN endpoint
         "type": "text",
       },
     ],
+    "resultType": "complete",
   },
 }
 `;
 
-exports[`client-visible MCP surface > after initialize > answers a Gremlin API error the same way 1`] = `
+exports[`client-visible MCP surface > answers a Gremlin API error 1`] = `
 {
   "id": "<request id>",
   "jsonrpc": "2.0",
   "result": {
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "Gremlin Inc Server",
+        "version": "<SERVER_VERSION>",
+      },
+    },
     "content": [
       {
         "text": "Failed to fetch team: No team found for missing",
@@ -48,6 +68,7 @@ exports[`client-visible MCP surface > after initialize > answers a Gremlin API e
       },
     ],
     "isError": true,
+    "resultType": "complete",
     "structuredContent": {
       "isInputError": true,
       "statusCode": 404,
@@ -56,11 +77,17 @@ exports[`client-visible MCP surface > after initialize > answers a Gremlin API e
 }
 `;
 
-exports[`client-visible MCP surface > after initialize > answers a missing argument the same way 1`] = `
+exports[`client-visible MCP surface > answers a missing argument 1`] = `
 {
   "id": "<request id>",
   "jsonrpc": "2.0",
   "result": {
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "Gremlin Inc Server",
+        "version": "<SERVER_VERSION>",
+      },
+    },
     "content": [
       {
         "text": "Input validation error: Invalid arguments for tool get_team: teamId: Invalid input: expected string, received undefined",
@@ -68,15 +95,22 @@ exports[`client-visible MCP surface > after initialize > answers a missing argum
       },
     ],
     "isError": true,
+    "resultType": "complete",
   },
 }
 `;
 
-exports[`client-visible MCP surface > after initialize > answers a tool call with an unknown argument the same way 1`] = `
+exports[`client-visible MCP surface > answers a tool call with an unknown argument 1`] = `
 {
   "id": "<request id>",
   "jsonrpc": "2.0",
   "result": {
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "Gremlin Inc Server",
+        "version": "<SERVER_VERSION>",
+      },
+    },
     "content": [
       {
         "text": "{
@@ -89,15 +123,22 @@ exports[`client-visible MCP surface > after initialize > answers a tool call wit
         "type": "text",
       },
     ],
+    "resultType": "complete",
   },
 }
 `;
 
-exports[`client-visible MCP surface > after initialize > answers a tool result the same way 1`] = `
+exports[`client-visible MCP surface > answers a tool result 1`] = `
 {
   "id": "<request id>",
   "jsonrpc": "2.0",
   "result": {
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "Gremlin Inc Server",
+        "version": "<SERVER_VERSION>",
+      },
+    },
     "content": [
       {
         "text": "{
@@ -110,15 +151,22 @@ exports[`client-visible MCP surface > after initialize > answers a tool result t
         "type": "text",
       },
     ],
+    "resultType": "complete",
   },
 }
 `;
 
-exports[`client-visible MCP surface > after initialize > answers a tool with no arguments field the same way 1`] = `
+exports[`client-visible MCP surface > answers a tool with no arguments field 1`] = `
 {
   "id": "<request id>",
   "jsonrpc": "2.0",
   "result": {
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "Gremlin Inc Server",
+        "version": "<SERVER_VERSION>",
+      },
+    },
     "content": [
       {
         "text": "[
@@ -132,15 +180,22 @@ exports[`client-visible MCP surface > after initialize > answers a tool with no 
         "type": "text",
       },
     ],
+    "resultType": "complete",
   },
 }
 `;
 
-exports[`client-visible MCP surface > after initialize > answers a wrongly typed argument the same way 1`] = `
+exports[`client-visible MCP surface > answers a wrongly typed argument 1`] = `
 {
   "id": "<request id>",
   "jsonrpc": "2.0",
   "result": {
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "Gremlin Inc Server",
+        "version": "<SERVER_VERSION>",
+      },
+    },
     "content": [
       {
         "text": "Input validation error: Invalid arguments for tool get_team: teamId: Invalid input: expected string, received number",
@@ -148,11 +203,12 @@ exports[`client-visible MCP surface > after initialize > answers a wrongly typed
       },
     ],
     "isError": true,
+    "resultType": "complete",
   },
 }
 `;
 
-exports[`client-visible MCP surface > after initialize > answers an unknown method the same way 1`] = `
+exports[`client-visible MCP surface > answers an unknown method 1`] = `
 {
   "error": {
     "code": -32601,
@@ -163,7 +219,7 @@ exports[`client-visible MCP surface > after initialize > answers an unknown meth
 }
 `;
 
-exports[`client-visible MCP surface > after initialize > answers an unknown tool the same way 1`] = `
+exports[`client-visible MCP surface > answers an unknown tool 1`] = `
 {
   "error": {
     "code": -32602,
@@ -174,19 +230,29 @@ exports[`client-visible MCP surface > after initialize > answers an unknown tool
 }
 `;
 
-exports[`client-visible MCP surface > after initialize > answers ping the same way 1`] = `
+exports[`client-visible MCP surface > answers ping 1`] = `
 {
+  "error": {
+    "code": -32601,
+    "message": "Method not found",
+  },
   "id": "<request id>",
   "jsonrpc": "2.0",
-  "result": {},
 }
 `;
 
-exports[`client-visible MCP surface > after initialize > answers resources/list the same way 1`] = `
+exports[`client-visible MCP surface > answers resources/list 1`] = `
 {
   "id": "<request id>",
   "jsonrpc": "2.0",
   "result": {
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "Gremlin Inc Server",
+        "version": "<SERVER_VERSION>",
+      },
+    },
+    "cacheScope": "private",
     "resources": [
       {
         "companyId": "co-1",
@@ -200,15 +266,24 @@ exports[`client-visible MCP surface > after initialize > answers resources/list 
         "uri": "gremlin://service/team-1/svc-1",
       },
     ],
+    "resultType": "complete",
+    "ttlMs": 0,
   },
 }
 `;
 
-exports[`client-visible MCP surface > after initialize > answers resources/read of a service the same way 1`] = `
+exports[`client-visible MCP surface > answers resources/read of a service 1`] = `
 {
   "id": "<request id>",
   "jsonrpc": "2.0",
   "result": {
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "Gremlin Inc Server",
+        "version": "<SERVER_VERSION>",
+      },
+    },
+    "cacheScope": "private",
     "contents": [
       {
         "mimeType": "application/json",
@@ -225,15 +300,24 @@ exports[`client-visible MCP surface > after initialize > answers resources/read 
         "uri": "gremlin://service/team-1/svc-1",
       },
     ],
+    "resultType": "complete",
+    "ttlMs": 0,
   },
 }
 `;
 
-exports[`client-visible MCP surface > after initialize > answers resources/read of a team the same way 1`] = `
+exports[`client-visible MCP surface > answers resources/read of a team 1`] = `
 {
   "id": "<request id>",
   "jsonrpc": "2.0",
   "result": {
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "Gremlin Inc Server",
+        "version": "<SERVER_VERSION>",
+      },
+    },
+    "cacheScope": "private",
     "contents": [
       {
         "mimeType": "application/json",
@@ -247,11 +331,13 @@ exports[`client-visible MCP surface > after initialize > answers resources/read 
         "uri": "gremlin://team/team-1",
       },
     ],
+    "resultType": "complete",
+    "ttlMs": 0,
   },
 }
 `;
 
-exports[`client-visible MCP surface > after initialize > answers resources/read of an unknown URI the same way 1`] = `
+exports[`client-visible MCP surface > answers resources/read of an unknown URI 1`] = `
 {
   "error": {
     "code": -32602,
@@ -265,7 +351,7 @@ exports[`client-visible MCP surface > after initialize > answers resources/read 
 }
 `;
 
-exports[`client-visible MCP surface > after initialize > answers resources/read that the API fails the same way 1`] = `
+exports[`client-visible MCP surface > answers resources/read that the API fails 1`] = `
 {
   "error": {
     "code": -32603,
@@ -276,11 +362,18 @@ exports[`client-visible MCP surface > after initialize > answers resources/read 
 }
 `;
 
-exports[`client-visible MCP surface > after initialize > answers resources/templates/list the same way 1`] = `
+exports[`client-visible MCP surface > answers resources/templates/list 1`] = `
 {
   "id": "<request id>",
   "jsonrpc": "2.0",
   "result": {
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "Gremlin Inc Server",
+        "version": "<SERVER_VERSION>",
+      },
+    },
+    "cacheScope": "private",
     "resourceTemplates": [
       {
         "name": "teams",
@@ -291,15 +384,156 @@ exports[`client-visible MCP surface > after initialize > answers resources/templ
         "uriTemplate": "gremlin://service/{teamId}/{serviceId}",
       },
     ],
+    "resultType": "complete",
+    "ttlMs": 0,
   },
 }
 `;
 
-exports[`client-visible MCP surface > after initialize > answers tools/list the same way 1`] = `
+exports[`client-visible MCP surface > answers server/discover 1`] = `
 {
   "id": "<request id>",
   "jsonrpc": "2.0",
   "result": {
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "Gremlin Inc Server",
+        "version": "<SERVER_VERSION>",
+      },
+    },
+    "cacheScope": "private",
+    "capabilities": {
+      "resources": {
+        "listChanged": false,
+      },
+      "tools": {
+        "listChanged": false,
+      },
+    },
+    "resultType": "complete",
+    "supportedVersions": [
+      "2026-07-28",
+    ],
+    "ttlMs": 0,
+  },
+}
+`;
+
+exports[`client-visible MCP surface > answers the retried call the same way when the client accepts 1`] = `
+{
+  "id": "<request id>",
+  "jsonrpc": "2.0",
+  "result": {
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "Gremlin Inc Server",
+        "version": "<SERVER_VERSION>",
+      },
+    },
+    "content": [
+      {
+        "text": "{
+  "runId": "run-1"
+}",
+        "type": "text",
+      },
+    ],
+    "resultType": "complete",
+  },
+}
+`;
+
+exports[`client-visible MCP surface > answers the retried call the same way when the client accepts without confirming 1`] = `
+{
+  "id": "<request id>",
+  "jsonrpc": "2.0",
+  "result": {
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "Gremlin Inc Server",
+        "version": "<SERVER_VERSION>",
+      },
+    },
+    "content": [
+      {
+        "text": "Execution cancelled (action: accept). The request was not sent to Gremlin.",
+        "type": "text",
+      },
+    ],
+    "isError": true,
+    "resultType": "complete",
+    "structuredContent": {
+      "isInputError": false,
+    },
+  },
+}
+`;
+
+exports[`client-visible MCP surface > answers the retried call the same way when the client cancels 1`] = `
+{
+  "id": "<request id>",
+  "jsonrpc": "2.0",
+  "result": {
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "Gremlin Inc Server",
+        "version": "<SERVER_VERSION>",
+      },
+    },
+    "content": [
+      {
+        "text": "Execution cancelled (action: cancel). The request was not sent to Gremlin.",
+        "type": "text",
+      },
+    ],
+    "isError": true,
+    "resultType": "complete",
+    "structuredContent": {
+      "isInputError": false,
+    },
+  },
+}
+`;
+
+exports[`client-visible MCP surface > answers the retried call the same way when the client declines 1`] = `
+{
+  "id": "<request id>",
+  "jsonrpc": "2.0",
+  "result": {
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "Gremlin Inc Server",
+        "version": "<SERVER_VERSION>",
+      },
+    },
+    "content": [
+      {
+        "text": "Execution cancelled (action: decline). The request was not sent to Gremlin.",
+        "type": "text",
+      },
+    ],
+    "isError": true,
+    "resultType": "complete",
+    "structuredContent": {
+      "isInputError": false,
+    },
+  },
+}
+`;
+
+exports[`client-visible MCP surface > answers tools/list 1`] = `
+{
+  "id": "<request id>",
+  "jsonrpc": "2.0",
+  "result": {
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "Gremlin Inc Server",
+        "version": "<SERVER_VERSION>",
+      },
+    },
+    "cacheScope": "private",
+    "resultType": "complete",
     "tools": [
       {
         "annotations": {
@@ -1094,310 +1328,134 @@ exports[`client-visible MCP surface > after initialize > answers tools/list the 
         "title": "Delete Gremlin Resource",
       },
     ],
+    "ttlMs": 0,
   },
 }
 `;
 
-exports[`client-visible MCP surface > asks for confirmation of a _RUN endpoint and answers the same way when the client accepts 1`] = `
-[
-  {
-    "id": 0,
-    "jsonrpc": "2.0",
-    "method": "elicitation/create",
-    "params": {
-      "message": "This endpoint requires the RELIABILITY_TESTS_RUN privilege(s), which can trigger live chaos experiments. Do you want to proceed?
+exports[`client-visible MCP surface > asks for confirmation of a _RUN endpoint by returning the question 1`] = `
+{
+  "id": "<request id>",
+  "jsonrpc": "2.0",
+  "result": {
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "Gremlin Inc Server",
+        "version": "<SERVER_VERSION>",
+      },
+    },
+    "inputRequests": {
+      "confirm": {
+        "method": "elicitation/create",
+        "params": {
+          "message": "This endpoint requires the RELIABILITY_TESTS_RUN privilege(s), which can trigger live chaos experiments. Do you want to proceed?
 
 Endpoint: POST /reliability-tests/rt-1/runs",
-      "mode": "form",
-      "requestedSchema": {
-        "properties": {
-          "confirmed": {
-            "default": false,
-            "description": "Set to true to confirm you want to run this endpoint.",
-            "title": "Proceed with execution",
-            "type": "boolean",
+          "mode": "form",
+          "requestedSchema": {
+            "properties": {
+              "confirmed": {
+                "default": false,
+                "description": "Set to true to confirm you want to run this endpoint.",
+                "title": "Proceed with execution",
+                "type": "boolean",
+              },
+            },
+            "required": [
+              "confirmed",
+            ],
+            "type": "object",
           },
         },
-        "required": [
-          "confirmed",
-        ],
-        "type": "object",
       },
     },
-  },
-]
-`;
-
-exports[`client-visible MCP surface > asks for confirmation of a _RUN endpoint and answers the same way when the client accepts 2`] = `
-{
-  "id": "<request id>",
-  "jsonrpc": "2.0",
-  "result": {
-    "content": [
-      {
-        "text": "{
-  "runId": "run-1"
-}",
-        "type": "text",
-      },
-    ],
+    "requestState": "1873dcc5f0ef8e3e7b19ee67f6188002fdc224db0640fd41cb9f9aa9a9a74d00",
+    "resultType": "input_required",
   },
 }
 `;
 
-exports[`client-visible MCP surface > asks for confirmation of a _RUN endpoint and answers the same way when the client accepts without confirming 1`] = `
-[
-  {
-    "id": 0,
-    "jsonrpc": "2.0",
-    "method": "elicitation/create",
-    "params": {
-      "message": "This endpoint requires the RELIABILITY_TESTS_RUN privilege(s), which can trigger live chaos experiments. Do you want to proceed?
-
-Endpoint: POST /reliability-tests/rt-1/runs",
-      "mode": "form",
-      "requestedSchema": {
-        "properties": {
-          "confirmed": {
-            "default": false,
-            "description": "Set to true to confirm you want to run this endpoint.",
-            "title": "Proceed with execution",
-            "type": "boolean",
-          },
-        },
-        "required": [
-          "confirmed",
-        ],
-        "type": "object",
-      },
-    },
-  },
-]
-`;
-
-exports[`client-visible MCP surface > asks for confirmation of a _RUN endpoint and answers the same way when the client accepts without confirming 2`] = `
+exports[`client-visible MCP surface > initialize from a 2025-era client sending protocol version 2024-11-05 > is refused with the revision served 1`] = `
 {
+  "error": {
+    "code": -32022,
+    "data": {
+      "requested": "2024-11-05",
+      "supported": [
+        "2026-07-28",
+      ],
+    },
+    "message": "Unsupported protocol version: 2024-11-05",
+  },
   "id": "<request id>",
   "jsonrpc": "2.0",
-  "result": {
-    "content": [
-      {
-        "text": "Execution cancelled (action: accept). The request was not sent to Gremlin.",
-        "type": "text",
-      },
-    ],
-    "isError": true,
-    "structuredContent": {
-      "isInputError": false,
-    },
-  },
 }
 `;
 
-exports[`client-visible MCP surface > asks for confirmation of a _RUN endpoint and answers the same way when the client cancels 1`] = `
-[
-  {
-    "id": 0,
-    "jsonrpc": "2.0",
-    "method": "elicitation/create",
-    "params": {
-      "message": "This endpoint requires the RELIABILITY_TESTS_RUN privilege(s), which can trigger live chaos experiments. Do you want to proceed?
-
-Endpoint: POST /reliability-tests/rt-1/runs",
-      "mode": "form",
-      "requestedSchema": {
-        "properties": {
-          "confirmed": {
-            "default": false,
-            "description": "Set to true to confirm you want to run this endpoint.",
-            "title": "Proceed with execution",
-            "type": "boolean",
-          },
-        },
-        "required": [
-          "confirmed",
-        ],
-        "type": "object",
-      },
-    },
-  },
-]
-`;
-
-exports[`client-visible MCP surface > asks for confirmation of a _RUN endpoint and answers the same way when the client cancels 2`] = `
+exports[`client-visible MCP surface > initialize from a 2025-era client sending protocol version 2025-03-26 > is refused with the revision served 1`] = `
 {
+  "error": {
+    "code": -32022,
+    "data": {
+      "requested": "2025-03-26",
+      "supported": [
+        "2026-07-28",
+      ],
+    },
+    "message": "Unsupported protocol version: 2025-03-26",
+  },
   "id": "<request id>",
   "jsonrpc": "2.0",
-  "result": {
-    "content": [
-      {
-        "text": "Execution cancelled (action: cancel). The request was not sent to Gremlin.",
-        "type": "text",
-      },
-    ],
-    "isError": true,
-    "structuredContent": {
-      "isInputError": false,
-    },
-  },
 }
 `;
 
-exports[`client-visible MCP surface > asks for confirmation of a _RUN endpoint and answers the same way when the client declines 1`] = `
-[
-  {
-    "id": 0,
-    "jsonrpc": "2.0",
-    "method": "elicitation/create",
-    "params": {
-      "message": "This endpoint requires the RELIABILITY_TESTS_RUN privilege(s), which can trigger live chaos experiments. Do you want to proceed?
-
-Endpoint: POST /reliability-tests/rt-1/runs",
-      "mode": "form",
-      "requestedSchema": {
-        "properties": {
-          "confirmed": {
-            "default": false,
-            "description": "Set to true to confirm you want to run this endpoint.",
-            "title": "Proceed with execution",
-            "type": "boolean",
-          },
-        },
-        "required": [
-          "confirmed",
-        ],
-        "type": "object",
-      },
-    },
-  },
-]
-`;
-
-exports[`client-visible MCP surface > asks for confirmation of a _RUN endpoint and answers the same way when the client declines 2`] = `
+exports[`client-visible MCP surface > initialize from a 2025-era client sending protocol version 2025-06-18 > is refused with the revision served 1`] = `
 {
+  "error": {
+    "code": -32022,
+    "data": {
+      "requested": "2025-06-18",
+      "supported": [
+        "2026-07-28",
+      ],
+    },
+    "message": "Unsupported protocol version: 2025-06-18",
+  },
   "id": "<request id>",
   "jsonrpc": "2.0",
-  "result": {
-    "content": [
-      {
-        "text": "Execution cancelled (action: decline). The request was not sent to Gremlin.",
-        "type": "text",
-      },
-    ],
-    "isError": true,
-    "structuredContent": {
-      "isInputError": false,
-    },
-  },
 }
 `;
 
-exports[`client-visible MCP surface > initialize from a client sending protocol version 2024-11-05 > answers with the same handshake 1`] = `
+exports[`client-visible MCP surface > initialize from a 2025-era client sending protocol version 2025-11-25 > is refused with the revision served 1`] = `
 {
+  "error": {
+    "code": -32022,
+    "data": {
+      "requested": "2025-11-25",
+      "supported": [
+        "2026-07-28",
+      ],
+    },
+    "message": "Unsupported protocol version: 2025-11-25",
+  },
   "id": "<request id>",
   "jsonrpc": "2.0",
-  "result": {
-    "capabilities": {
-      "resources": {
-        "listChanged": true,
-      },
-      "tools": {
-        "listChanged": true,
-      },
-    },
-    "protocolVersion": "2024-11-05",
-    "serverInfo": {
-      "name": "Gremlin Inc Server",
-      "version": "<SERVER_VERSION>",
-    },
-  },
 }
 `;
 
-exports[`client-visible MCP surface > initialize from a client sending protocol version 2025-03-26 > answers with the same handshake 1`] = `
+exports[`client-visible MCP surface > refuses a request for a revision it does not serve 1`] = `
 {
+  "error": {
+    "code": -32022,
+    "data": {
+      "requested": "2099-01-01",
+      "supported": [
+        "2026-07-28",
+      ],
+    },
+    "message": "Unsupported protocol version: 2099-01-01",
+  },
   "id": "<request id>",
   "jsonrpc": "2.0",
-  "result": {
-    "capabilities": {
-      "resources": {
-        "listChanged": true,
-      },
-      "tools": {
-        "listChanged": true,
-      },
-    },
-    "protocolVersion": "2025-03-26",
-    "serverInfo": {
-      "name": "Gremlin Inc Server",
-      "version": "<SERVER_VERSION>",
-    },
-  },
-}
-`;
-
-exports[`client-visible MCP surface > initialize from a client sending protocol version 2025-06-18 > answers with the same handshake 1`] = `
-{
-  "id": "<request id>",
-  "jsonrpc": "2.0",
-  "result": {
-    "capabilities": {
-      "resources": {
-        "listChanged": true,
-      },
-      "tools": {
-        "listChanged": true,
-      },
-    },
-    "protocolVersion": "2025-06-18",
-    "serverInfo": {
-      "name": "Gremlin Inc Server",
-      "version": "<SERVER_VERSION>",
-    },
-  },
-}
-`;
-
-exports[`client-visible MCP surface > initialize from a client sending protocol version 2025-11-25 > answers with the same handshake 1`] = `
-{
-  "id": "<request id>",
-  "jsonrpc": "2.0",
-  "result": {
-    "capabilities": {
-      "resources": {
-        "listChanged": true,
-      },
-      "tools": {
-        "listChanged": true,
-      },
-    },
-    "protocolVersion": "2025-11-25",
-    "serverInfo": {
-      "name": "Gremlin Inc Server",
-      "version": "<SERVER_VERSION>",
-    },
-  },
-}
-`;
-
-exports[`client-visible MCP surface > initialize from a client sending protocol version 2099-01-01 > answers with the same handshake 1`] = `
-{
-  "id": "<request id>",
-  "jsonrpc": "2.0",
-  "result": {
-    "capabilities": {
-      "resources": {
-        "listChanged": true,
-      },
-      "tools": {
-        "listChanged": true,
-      },
-    },
-    "protocolVersion": "2025-11-25",
-    "serverInfo": {
-      "name": "Gremlin Inc Server",
-      "version": "<SERVER_VERSION>",
-    },
-  },
 }
 `;

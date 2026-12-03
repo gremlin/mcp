@@ -14,29 +14,16 @@ import { parseSourceRange, trustedSourcesFrom, type SourceRange } from './http/s
  * <p>`OTEL_*` variables are deliberately absent: the OpenTelemetry SDK reads those to spec.
  */
 
+/** Session limits, which went with the sessions when only protocol revision 2026-07-28 was served. */
+const RETIRED_SETTINGS: ReadonlySet<string> = new Set([
+  'GREMLIN_MCP_MAX_SESSIONS',
+  'GREMLIN_MCP_MAX_NEW_SESSIONS_PER_MINUTE',
+  'GREMLIN_MCP_MAX_NEW_SESSIONS_PER_MINUTE_TRUSTED',
+]);
+
 export const DEFAULT_SERVICE_URL = 'https://api.gremlin.com/v1';
 const DEFAULT_AUTHORIZATION_SERVER = 'https://api.gremlin.com';
 const DEFAULT_PORT = 8080;
-
-/**
- * Hard ceiling on concurrent sessions.
- *
- * <p>Each session holds an McpServer, a GremlinApi and that client's own response cache, and is
- * built on the first request rather than on demand -- so without a ceiling, N requests bearing N
- * distinct tokens allocate N of them and nothing is released until the idle reaper runs half an
- * hour later. Refusing at the limit degrades for new connections; not refusing degrades for
- * everyone.
- */
-const DEFAULT_MAX_SESSIONS = 2000;
-
-/**
- * Per-source cap on session creation. Session setup is the expensive path; reusing an established
- * session is deliberately not counted, so a legitimate client is never throttled for it.
- */
-const DEFAULT_MAX_NEW_SESSIONS_PER_MINUTE = 20;
-
-/** The same cap for a trusted source, sized for an LLM vendor's whole user base. */
-const DEFAULT_MAX_NEW_SESSIONS_PER_MINUTE_TRUSTED = 1000;
 
 /**
  * Per-source cap on credential validations that go upstream.
@@ -83,9 +70,6 @@ export interface HttpAppConfig {
   authorizationServer: string;
   allowedOrigins: string[];
   trustedSources: BlockList;
-  maxSessions: number;
-  maxNewSessionsPerMinute: number;
-  maxNewSessionsPerMinuteTrusted: number;
   maxValidationsPerMinute: number;
   maxValidationsPerMinuteTrusted: number;
 }
@@ -176,11 +160,6 @@ const hostedShape = {
   GREMLIN_MCP_OAUTH_CLIENT_SECRET: required,
   GREMLIN_MCP_ALLOWED_ORIGINS: list,
   GREMLIN_MCP_TRUSTED_SOURCE_CIDRS: sourceRanges,
-  GREMLIN_MCP_MAX_SESSIONS: positiveInt().default(DEFAULT_MAX_SESSIONS),
-  GREMLIN_MCP_MAX_NEW_SESSIONS_PER_MINUTE: positiveInt().default(DEFAULT_MAX_NEW_SESSIONS_PER_MINUTE),
-  GREMLIN_MCP_MAX_NEW_SESSIONS_PER_MINUTE_TRUSTED: positiveInt().default(
-    DEFAULT_MAX_NEW_SESSIONS_PER_MINUTE_TRUSTED,
-  ),
   GREMLIN_MCP_MAX_VALIDATIONS_PER_MINUTE: positiveInt().default(DEFAULT_MAX_VALIDATIONS_PER_MINUTE),
   GREMLIN_MCP_MAX_VALIDATIONS_PER_MINUTE_TRUSTED: positiveInt().default(
     DEFAULT_MAX_VALIDATIONS_PER_MINUTE_TRUSTED,
@@ -216,9 +195,6 @@ export function loadHostedConfig(env: Env): Loaded<HostedConfig> {
         authorizationServer: vars.GREMLIN_AUTHORIZATION_SERVER,
         allowedOrigins: vars.GREMLIN_MCP_ALLOWED_ORIGINS,
         trustedSources: vars.GREMLIN_MCP_TRUSTED_SOURCE_CIDRS,
-        maxSessions: vars.GREMLIN_MCP_MAX_SESSIONS,
-        maxNewSessionsPerMinute: vars.GREMLIN_MCP_MAX_NEW_SESSIONS_PER_MINUTE,
-        maxNewSessionsPerMinuteTrusted: vars.GREMLIN_MCP_MAX_NEW_SESSIONS_PER_MINUTE_TRUSTED,
         maxValidationsPerMinute: vars.GREMLIN_MCP_MAX_VALIDATIONS_PER_MINUTE,
         maxValidationsPerMinuteTrusted: vars.GREMLIN_MCP_MAX_VALIDATIONS_PER_MINUTE_TRUSTED,
       },
@@ -262,7 +238,11 @@ function load<S extends z.ZodRawShape, T>(
   // Only the MCP-specific prefix: GREMLIN_* alone is shared with the agent and other tooling.
   const warnings = Object.keys(vars)
     .filter((name) => name.startsWith('GREMLIN_MCP_') && !(name in shape))
-    .map((name) => `${name} is not a setting this server uses; check the spelling`);
+    .map((name) =>
+      RETIRED_SETTINGS.has(name)
+        ? `${name} was retired in 4.0.0 with sessions and has no effect; remove it`
+        : `${name} is not a setting this server uses; check the spelling`,
+    );
 
   return { config: build(result.data, warnings), warnings };
 }

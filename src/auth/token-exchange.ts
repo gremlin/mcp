@@ -120,7 +120,7 @@ export class TokenExchanger {
     return { ok: true, accessToken: payload.access_token, expiresAt };
   }
 
-  /** Drops a cached entry. Used when the API rejects a token we believed was good. */
+  /** Drops the exchanged token for this client token, so the next exchange asks again. */
   forget(subjectToken: string): void {
     this.cache.delete(this.key(subjectToken));
   }
@@ -130,7 +130,7 @@ export class TokenExchanger {
    *
    * A cached entry is only replaced when its own key is asked for again, and a client's token
    * changes on every refresh -- so without this the map grows by one entry per rotation per user
-   * and nothing ever reclaims the old ones. Called from the same timer that reaps idle sessions.
+   * and nothing ever reclaims the old ones. Called from the timer that reaps the validation cache.
    */
   reapExpired(): void {
     const now = this.now();

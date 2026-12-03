@@ -2,31 +2,44 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { inputRequired, inputResponse, McpServer } from '@modelcontextprotocol/server';
 
 import {
   createMcpHttpApp,
+  exchangeForApiCredential,
   type CredentialValidator,
   type ServerFactory,
   type ValidationOutcome,
 } from '../../src/http/app';
 import { PROTECTED_RESOURCE_PATH } from '../../src/auth/protected-resource';
 import { DEFAULT_SERVICE_URL, loadHostedConfig, type Env } from '../../src/config';
-
-import {
-  authorizationHeader,
-  credentialFingerprint,
-  delegatedCredential,
-  oauthCredential,
-} from '../../src/auth/credential';
+import { authorizationHeader, delegatedCredential, oauthCredential } from '../../src/auth/credential';
+import { GremlinApi, GremlinApiError } from '../../src/client/gremlin';
+import { TokenExchanger } from '../../src/auth/token-exchange';
 import type { GremlinCredential } from '../../src/auth/credential';
 import { createGremlinMcpServer } from '../../src/server';
-import { McpServer } from '@modelcontextprotocol/server';
 import { gatedServer } from './gated-server';
 import { collectMetrics } from './metric-reader';
 
 const RESOURCE = 'https://mcp.gremlin.com';
 const TOKEN_A = 'gremlin_oat_user_a';
 const TOKEN_B = 'gremlin_oat_user_b';
+const REVISION = '2026-07-28';
+
+/** The per-request `_meta` envelope every 2026-07-28 request carries in place of a session. */
+const ENVELOPE = {
+  'io.modelcontextprotocol/protocolVersion': REVISION,
+  'io.modelcontextprotocol/clientInfo': { name: 'test-client', version: '1.0.0' },
+  'io.modelcontextprotocol/clientCapabilities': {},
+};
+
+function rpc(id: number, method: string, params: Record<string, unknown> = {}) {
+  return { jsonrpc: '2.0' as const, id, method, params: { ...params, _meta: ENVELOPE } };
+}
+
+const LIST_TOOLS = rpc(1, 'tools/list');
+const callTool = (id: number, name: string) => rpc(id, 'tools/call', { name, arguments: {} });
 
 const INITIALIZE = {
   jsonrpc: '2.0' as const,
@@ -42,99 +55,23 @@ const INITIALIZE = {
 /**
  * A successful validation, in the shape the app expects.
  *
- * The credential is delegated, as the real validator's always is: it is the only kind a session
- * accepts, because the token that goes upstream is always an exchanged one (design invariant 13).
- * `resolve` returns a stand-in for the exchanged token rather than calling an authorization
- * server -- no request in these tests reaches either upstream.
+ * The credential is delegated, as the real validator's always is: it is the only kind the server
+ * factory accepts, because the token that goes upstream is always an exchanged one (design
+ * invariant 13). `resolve` returns a stand-in for the exchanged token rather than calling an
+ * authorization server -- no request in these tests reaches either upstream.
  */
 function ok(subject: string): ValidationOutcome {
   return {
     status: 'ok',
-    identity: { subject },
     credential: delegatedCredential(`client-token-for-${subject}`, async () => `exchanged-for-${subject}`),
   };
 }
-
-/** Stands up the app on a real socket, so the assertions cover actual HTTP rather than a mock. */
-async function startApp(
-  factory?: ServerFactory,
-  // Accepts every credential by default. The real validator calls the Gremlin API, which these
-  // tests must not do -- and a rejection from it would look exactly like a bug in the code under
-  // test. Rejection is exercised explicitly where that is the point.
-  // Each distinct token resolves to its own subject by default, which is what the production
-  // validator does for distinct users. Tests that care about rotation or sharing override it.
-  validateCredential: CredentialValidator = async (accessToken) => ok(`subject-for-${accessToken}`),
-  // Goes through the real loader, so these tests exercise the same parsing production does.
-  env: Env = {},
-) {
-  const { config } = loadHostedConfig({
-    GREMLIN_MCP_RESOURCE_URL: RESOURCE,
-    GREMLIN_MCP_OAUTH_CLIENT_ID: 'test-client',
-    GREMLIN_MCP_OAUTH_CLIENT_SECRET: 'test-secret',
-    ...env,
-  });
-  const app = createMcpHttpApp({
-    config: config.app,
-    ...(factory ? { createServerForCredential: factory } : {}),
-    validateCredential,
-  });
-  const server: Server = createServer((req, res) => app.handle(req, res));
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address() as AddressInfo;
-
-  return {
-    app,
-    origin: `http://127.0.0.1:${port}`,
-    /** Settles when the response to the next request the server receives has closed. */
-    nextResponseClosed: () =>
-      new Promise<void>((resolve) => server.once('request', (_req, res) => res.once('close', () => resolve()))),
-    async stop() {
-      await app.closeAll();
-      server.closeAllConnections();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    },
-  };
-}
-
-function mcpRequest(
-  origin: string,
-  {
-    token,
-    sessionId,
-    body = INITIALIZE,
-    signal,
-  }: { token?: string; sessionId?: string; body?: unknown; signal?: AbortSignal },
-) {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    Accept: 'application/json, text/event-stream',
-  };
-  if (token) headers.Authorization = `Bearer ${token}`;
-  if (sessionId) headers['mcp-session-id'] = sessionId;
-
-  return fetch(`${origin}/mcp`, { method: 'POST', headers, body: JSON.stringify(body), signal });
-}
-
-/** An MCP initialize arriving from `address`, as the load balancer in front of us reports it. */
-function fromSource(origin: string, address: string, token: string) {
-  return fetch(`${origin}/mcp`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json, text/event-stream',
-      Authorization: `Bearer ${token}`,
-      'X-Forwarded-For': address,
-    },
-    body: JSON.stringify(INITIALIZE),
-  });
-}
-
 
 /**
  * A server whose one tool reports the `Authorization` header its credential actually resolves to.
  *
  * <p>Yields a few times first, the way a real tool does while its upstream call is in flight --
- * which is exactly the window in which another request on the same session can arrive.
+ * which is the window in which another user's request can arrive.
  */
 function credentialReportingServer(credential: GremlinCredential): McpServer {
   const server = new McpServer({ name: 'probe', version: '1' });
@@ -149,6 +86,74 @@ function credentialReportingServer(credential: GremlinCredential): McpServer {
   return server;
 }
 
+/** Stands up the app on a real socket, so the assertions cover actual HTTP rather than a mock. */
+async function startApp(
+  factory: ServerFactory = credentialReportingServer,
+  // Accepts every credential by default. The real validator calls the Gremlin API, which these
+  // tests must not do -- and a rejection from it would look exactly like a bug in the code under
+  // test. Each distinct token resolves to its own subject, as distinct users do.
+  validateCredential: CredentialValidator = async (accessToken) => ok(`subject-for-${accessToken}`),
+  // Goes through the real loader, so these tests exercise the same parsing production does.
+  env: Env = {},
+) {
+  const { config } = loadHostedConfig({
+    GREMLIN_MCP_RESOURCE_URL: RESOURCE,
+    GREMLIN_MCP_OAUTH_CLIENT_ID: 'test-client',
+    GREMLIN_MCP_OAUTH_CLIENT_SECRET: 'test-secret',
+    ...env,
+  });
+  const app = createMcpHttpApp({ config: config.app, createServerForCredential: factory, validateCredential });
+  const server: Server = createServer((req, res) => app.handle(req, res));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+
+  return {
+    app,
+    origin: `http://127.0.0.1:${port}`,
+    /** Settles when the response to the next request the server receives has closed. */
+    nextResponseClosed: () =>
+      new Promise<void>((resolve) => server.once('request', (_req, res) => res.once('close', () => resolve()))),
+    async stop() {
+      await app.close();
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+/** A POST as a 2026-07-28 client sends it: the envelope in the body, and the headers that mirror it. */
+function mcpRequest(
+  origin: string,
+  {
+    token,
+    body = LIST_TOOLS,
+    signal,
+    headers = {},
+  }: { token?: string; body?: unknown; signal?: AbortSignal; headers?: Record<string, string> },
+) {
+  const { method, params } = body as { method?: unknown; params?: { name?: unknown } };
+  const isModern = JSON.stringify(body).includes(REVISION);
+  return fetch(`${origin}/mcp`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream',
+      ...(token && { Authorization: `Bearer ${token}` }),
+      ...(isModern && { 'mcp-protocol-version': REVISION }),
+      ...(isModern && typeof method === 'string' && { 'mcp-method': method }),
+      ...(isModern && typeof params?.name === 'string' && { 'mcp-name': params.name }),
+      ...headers,
+    },
+    body: JSON.stringify(body),
+    signal,
+  });
+}
+
+/** A request arriving from `address`, as the load balancer in front of us reports it. */
+function fromSource(origin: string, address: string, token: string) {
+  return mcpRequest(origin, { token, headers: { 'X-Forwarded-For': address } });
+}
+
 /** The JSON-RPC payload of a response, which the SDK may send as JSON or as a single SSE event. */
 async function rpcBody(response: Response): Promise<any> {
   const text = await response.text();
@@ -156,32 +161,19 @@ async function rpcBody(response: Response): Promise<any> {
   return JSON.parse(event ? event.slice(5).trim() : text);
 }
 
-const callWhoami = (id: number) => ({
-  jsonrpc: '2.0' as const,
-  id,
-  method: 'tools/call',
-  params: { name: 'whoami', arguments: {} },
-});
-
-function deleteSession(origin: string, sessionId: string) {
-  return fetch(`${origin}/mcp`, {
-    method: 'DELETE',
-    headers: { Authorization: `Bearer ${TOKEN_A}`, 'mcp-session-id': sessionId },
-  });
+/** An SDK client speaking protocol revision 2026-07-28 to the app. */
+async function connectClient(origin: string, token: string, client = new Client({ name: 'test', version: '1' })) {
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(`${origin}/mcp`), {
+      requestInit: { headers: { Authorization: `Bearer ${token}` } },
+    }),
+  );
+  return client;
 }
 
-const INITIALIZED = { jsonrpc: '2.0' as const, method: 'notifications/initialized' };
-
-/** Initializes a session as a client does, and returns its id. */
-async function openSession(origin: string): Promise<string> {
-  const initialized = await mcpRequest(origin, { token: TOKEN_A });
-  await initialized.text();
-  const sessionId = initialized.headers.get('mcp-session-id')!;
-  await (await mcpRequest(origin, { token: TOKEN_A, sessionId, body: INITIALIZED })).text();
-  return sessionId;
+function modernClient(options: ConstructorParameters<typeof Client>[1] = {}) {
+  return new Client({ name: 'test', version: '1' }, { ...options, versionNegotiation: { mode: { pin: REVISION } } });
 }
-
-const callWait = { jsonrpc: '2.0' as const, id: 2, method: 'tools/call', params: { name: 'wait', arguments: {} } };
 
 describe('MCP HTTP app', () => {
   let harness: Awaited<ReturnType<typeof startApp>> | undefined;
@@ -225,18 +217,12 @@ describe('MCP HTTP app', () => {
       // it is a conformance item review may look for.
       harness = await startApp();
 
-      const response = await fetch(`${harness.origin}/mcp`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${TOKEN_A}`,
-          Origin: 'https://attacker.test',
-        },
-        body: JSON.stringify(INITIALIZE),
+      const response = await mcpRequest(harness.origin, {
+        token: TOKEN_A,
+        headers: { Origin: 'https://attacker.test' },
       });
 
       expect(response.status).toBe(403);
-      expect(harness.app.sessionCount()).toBe(0);
     });
 
     it('accepts a request with no Origin, which is what a server sends', async () => {
@@ -250,154 +236,212 @@ describe('MCP HTTP app', () => {
     it('rejects a static API key on the hosted transport', async () => {
       harness = await startApp();
 
-      const response = await fetch(`${harness.origin}/mcp`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Key some-api-key' },
-        body: JSON.stringify(INITIALIZE),
-      });
+      const response = await mcpRequest(harness.origin, { headers: { Authorization: 'Key some-api-key' } });
 
       expect(response.status).toBe(401);
     });
   });
 
-  describe('per-user isolation', () => {
-    it('builds a separate server and API client for each credential', async () => {
-      // The requirement, asserted directly. Tools and resources close over a GremlinApi that holds
-      // both the credential and its own response cache, and that cache is keyed on URL alone -- so
-      // one shared instance would answer the second user's request with the first user's teams,
-      // services and reports, for the full cache TTL, with every response looking valid.
-      const credentials: GremlinCredential[] = [];
-      const factory = vi.fn<ServerFactory>((credential) => {
-        credentials.push(credential);
-        return { connect: vi.fn().mockResolvedValue(undefined) } as never;
-      });
+  describe('protocol revision 2026-07-28', () => {
+    it('serves a client with no session: discovery, listing and a call, each request on its own', async () => {
+      harness = await startApp();
+      const client = await connectClient(harness.origin, TOKEN_A, modernClient());
 
-      harness = await startApp(factory);
+      const { tools } = await client.listTools();
+      const result = await client.callTool({ name: 'whoami', arguments: {} });
+      await client.close();
 
-      await mcpRequest(harness.origin, { token: TOKEN_A });
-      await mcpRequest(harness.origin, { token: TOKEN_B });
-
-      expect(factory).toHaveBeenCalledTimes(2);
-      // Two distinct credentials, which is the property that keeps one user's cached responses
-      // away from another. Asserted on the header each one actually presents upstream rather than
-      // on its shape: the server is handed a slot-backed credential so that rotation can be
-      // reflected later, and what matters is whose authority it resolves to, not how it is
-      // wrapped. The exact values come from the stub validator.
-      expect(await Promise.all(credentials.map(authorizationHeader))).toEqual([
-        `Bearer exchanged-for-subject-for-${TOKEN_A}`,
-        `Bearer exchanged-for-subject-for-${TOKEN_B}`,
-      ]);
-      // Distinct instances, not one memoised server handed to both.
-      expect(factory.mock.results[0].value).not.toBe(factory.mock.results[1].value);
+      expect(tools.map((tool) => tool.name)).toEqual(['whoami']);
+      expect(result.content).toEqual([{ type: 'text', text: `Bearer exchanged-for-subject-for-${TOKEN_A}` }]);
     });
 
+    it('holds no subscription stream open, since its lists never change', async () => {
+      // One caller holding every subscriptions/listen stream would refuse everyone else's.
+      harness = await startApp((credential) => createGremlinMcpServer(credential, 'http://gremlin.invalid/v1', { perRequest: true }));
 
-    it('serves each in-flight request with the credential that request authenticated with', async () => {
-      // One session, two requests overlapping while the client rotates: one began before the
-      // refresh, one after. Both belong to the same user, so both are entitled to the session --
-      // but they are not entitled to each other's authority. Holding the credential on the session
-      // lets whichever arrived last win for both, so the request presenting a freshly narrowed
-      // token executes with the older, wider one. Asserted end to end because the scoping has to
-      // survive the SDK's own dispatch to reach the tool handler.
+      const discovered = await rpcBody(await mcpRequest(harness.origin, { token: TOKEN_A, body: rpc(1, 'server/discover') }));
+      const listen = await mcpRequest(harness.origin, {
+        token: TOKEN_A,
+        body: rpc(2, 'subscriptions/listen', { notifications: { toolsListChanged: true } }),
+        signal: AbortSignal.timeout(3000),
+      });
+
+      expect(discovered.result.capabilities).toEqual({ tools: { listChanged: false }, resources: { listChanged: false } });
+      await expect(listen.text()).resolves.toBeDefined();
+    });
+
+    it('refuses a 2025-era client, naming the revision it serves', async () => {
+      harness = await startApp();
+
+      const response = await mcpRequest(harness.origin, { token: TOKEN_A, body: INITIALIZE });
+
+      expect(await rpcBody(response)).toMatchObject({
+        id: 1,
+        error: { data: { supported: [REVISION], requested: '2025-06-18' } },
+      });
+    });
+
+    it('builds nothing for a 2025-era client', async () => {
+      const factory = vi.fn<ServerFactory>(credentialReportingServer);
+      harness = await startApp(factory);
+
+      await (await mcpRequest(harness.origin, { token: TOKEN_A, body: INITIALIZE })).text();
+
+      expect(factory).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['accepts', { action: 'accept', content: { confirmed: true } }, 'confirmed'],
+      ['declines', { action: 'decline' }, 'decline'],
+    ])('carries a question to the client and back when the client %s', async (_label, answer, expected) => {
+      // There is no server-to-client request on this revision: the tool returns its question, the
+      // client answers it and retries the call with the answer attached.
+      const asked: string[] = [];
+      harness = await startApp(() => {
+        const server = new McpServer({ name: 'confirming', version: '1' });
+        server.registerTool('confirm', { title: 'confirm', description: 'Asks', inputSchema: {} }, async (_args, ctx) => {
+          const response = inputResponse(ctx.mcpReq.inputResponses, 'confirm');
+          if (response.kind === 'missing') {
+            return inputRequired({
+              inputRequests: {
+                confirm: inputRequired.elicit({
+                  message: 'Proceed?',
+                  requestedSchema: { type: 'object', properties: { confirmed: { type: 'boolean' } }, required: ['confirmed'] },
+                }),
+              },
+            });
+          }
+          const text = response.kind === 'elicit' && response.content?.confirmed ? 'confirmed' : String(response.kind === 'elicit' && response.action);
+          return { content: [{ type: 'text' as const, text }] };
+        });
+        return server;
+      });
+      const client = modernClient({ capabilities: { elicitation: {} } });
+      client.setRequestHandler('elicitation/create', async (request) => {
+        asked.push(request.params.message);
+        return answer as never;
+      });
+      await connectClient(harness.origin, TOKEN_A, client);
+
+      const result = await client.callTool({ name: 'confirm', arguments: {} });
+      await client.close();
+
+      expect(asked).toEqual(['Proceed?']);
+      expect(result.content).toEqual([{ type: 'text', text: expected }]);
+    });
+  });
+
+  it('logs at most a bounded line for a refused request, whatever the client sent', async () => {
+    harness = await startApp();
+    const write = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      const body = { ...INITIALIZE, params: { ...INITIALIZE.params, protocolVersion: 'x'.repeat(100_000) } };
+      expect((await mcpRequest(harness.origin, { token: TOKEN_A, body })).status).toBe(400);
+      const lines = write.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith('MCP handler:'));
+      expect(lines.length).toBeGreaterThan(0);
+      expect(Math.max(...lines.map((line) => line.length))).toBeLessThan(1100);
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  describe('per-user isolation', () => {
+    it('builds a separate server and API client for every request', async () => {
+      // Tools and resources close over a GremlinApi that holds both the credential and its own
+      // response cache, and that cache is keyed on URL alone -- so one shared instance would answer
+      // the second user's request with the first user's data. Built per request, nothing about a
+      // user outlives their request.
+      const factory = vi.fn<ServerFactory>(credentialReportingServer);
+      harness = await startApp(factory);
+
+      await (await mcpRequest(harness.origin, { token: TOKEN_A })).text();
+      await (await mcpRequest(harness.origin, { token: TOKEN_B })).text();
+      await (await mcpRequest(harness.origin, { token: TOKEN_A })).text();
+
+      expect(factory).toHaveBeenCalledTimes(3);
+      expect(await Promise.all(factory.mock.calls.map(([credential]) => authorizationHeader(credential)))).toEqual([
+        `Bearer exchanged-for-subject-for-${TOKEN_A}`,
+        `Bearer exchanged-for-subject-for-${TOKEN_B}`,
+        `Bearer exchanged-for-subject-for-${TOKEN_A}`,
+      ]);
+      expect(new Set(factory.mock.results.map((result) => result.value)).size).toBe(3);
+    });
+
+    it('serves overlapping requests from two users each with its own credential', async () => {
+      // Asserted end to end because the credential has to survive the SDK's own dispatch to reach
+      // the tool handler.
+      harness = await startApp();
+
+      const [a, b] = await Promise.all([
+        mcpRequest(harness.origin, { token: TOKEN_A, body: callTool(2, 'whoami') }).then(rpcBody),
+        mcpRequest(harness.origin, { token: TOKEN_B, body: callTool(3, 'whoami') }).then(rpcBody),
+      ]);
+
+      expect(a.result.content[0].text).toBe(`Bearer exchanged-for-subject-for-${TOKEN_A}`);
+      expect(b.result.content[0].text).toBe(`Bearer exchanged-for-subject-for-${TOKEN_B}`);
+    });
+
+    it('serves each request with the token it presented, so a refresh takes effect at once', async () => {
       harness = await startApp(credentialReportingServer, async (accessToken) => ({
         status: 'ok',
-        identity: { subject: 'company-1:user-1' },
         credential: delegatedCredential(accessToken, async () => `exchanged<${accessToken}>`),
       }));
 
-      const initialized = await mcpRequest(harness.origin, { token: 'gremlin_oat_before' });
-      const sessionId = initialized.headers.get('mcp-session-id')!;
-
-      const [before, after] = await Promise.all([
-        mcpRequest(harness.origin, {
-          token: 'gremlin_oat_before',
-          sessionId,
-          body: callWhoami(2),
-        }).then(rpcBody),
-        mcpRequest(harness.origin, {
-          token: 'gremlin_oat_after',
-          sessionId,
-          body: callWhoami(3),
-        }).then(rpcBody),
-      ]);
+      const before = await rpcBody(await mcpRequest(harness.origin, { token: 'gremlin_oat_before', body: callTool(2, 'whoami') }));
+      const after = await rpcBody(await mcpRequest(harness.origin, { token: 'gremlin_oat_after', body: callTool(3, 'whoami') }));
 
       expect(before.result.content[0].text).toBe('Bearer exchanged<gremlin_oat_before>');
       expect(after.result.content[0].text).toBe('Bearer exchanged<gremlin_oat_after>');
     });
 
-    it('refuses a session id presented with a different credential', async () => {
-      // A session id is itself a bearer credential once established. Without this check, anyone
-      // who learned one could attach to that session and act as its owner, because nothing would
-      // look at the token again after initialize.
-      harness = await startApp();
+    it('refuses a credential that is not an exchanged one rather than sending it upstream', async () => {
+      // Design invariant 13. An oauth credential's value is the client's own token (D31).
+      harness = await startApp(credentialReportingServer, async (accessToken) => ({
+        status: 'ok',
+        credential: oauthCredential(accessToken),
+      }));
 
-      const initialized = await mcpRequest(harness.origin, { token: TOKEN_A });
-      const sessionId = initialized.headers.get('mcp-session-id');
-      expect(sessionId).toBeTruthy();
+      const response = await mcpRequest(harness.origin, { token: TOKEN_A, body: callTool(2, 'whoami') });
+      const text = await response.text();
 
-      const hijacked = await mcpRequest(harness.origin, {
-        token: TOKEN_B,
-        sessionId: sessionId!,
-        body: { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} },
-      });
-
-      expect(hijacked.status).toBe(401);
-      expect(hijacked.headers.get('www-authenticate')).toContain('error="invalid_token"');
+      expect(response.status).toBe(500);
+      expect(text).not.toContain(TOKEN_A);
     });
 
-    it('lets the owning credential keep using its own session', async () => {
-      harness = await startApp();
+    it.each([
+      { refusal: 'refused', statusCode: 401, noRetry: true, next: 401 },
+      // An outage says nothing about the token: sending every active user to reauthorize during a
+      // blip is what CredentialValidator exists to prevent.
+      { refusal: 'unavailable', statusCode: 503, noRetry: false, next: 200 },
+    ])('answers $next after an exchange that is $refusal for a validated credential', async ({ statusCode, noRetry, next }) => {
+      const validate = vi.fn<CredentialValidator>(async (accessToken) => ({
+        status: 'ok',
+        credential: delegatedCredential(accessToken, async () => {
+          throw new GremlinApiError('Token exchange failed', { isInputError: false, statusCode, noRetry });
+        }),
+      }));
+      harness = await startApp(credentialReportingServer, validate);
 
-      const initialized = await mcpRequest(harness.origin, { token: TOKEN_A });
-      const sessionId = initialized.headers.get('mcp-session-id')!;
+      const call = await rpcBody(await mcpRequest(harness.origin, { token: TOKEN_A, body: callTool(2, 'whoami') }));
+      const response = await mcpRequest(harness.origin, { token: TOKEN_A, body: LIST_TOOLS });
 
-      const followUp = await mcpRequest(harness.origin, {
-        token: TOKEN_A,
-        sessionId,
-        body: { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} },
-      });
-
-      expect(followUp.status).toBe(200);
+      expect(call.result.isError).toBe(true);
+      expect(response.status).toBe(next);
+      expect(validate).toHaveBeenCalledTimes(1);
     });
   });
 
   describe('resource exhaustion bounds', () => {
-    it('refuses a session-bearing credential shape it does not issue', async () => {
-      // Rejected before any session, server or API client is allocated, which is what stops an
-      // attacker spending memory with arbitrary bearer values.
+    it('refuses a credential shape it does not issue', async () => {
       harness = await startApp();
 
       const response = await mcpRequest(harness.origin, { token: 'not-a-gremlin-token' });
 
       expect(response.status).toBe(401);
-      expect(harness.app.sessionCount()).toBe(0);
-    });
-
-    it('caps new sessions per source and says to retry', async () => {
-      // Session setup is the expensive path and happens before the API has validated anything, so
-      // the only identity available is the caller's address.
-      harness = await startApp();
-      const statuses: number[] = [];
-
-      for (let i = 0; i < 25; i++) {
-        const response = await mcpRequest(harness.origin, { token: `gremlin_oat_flood_${i}` });
-        statuses.push(response.status);
-      }
-
-      expect(statuses.filter((s) => s === 429).length).toBeGreaterThan(0);
-      const limited = statuses.indexOf(429);
-      // Everything after the first refusal stays refused within the window.
-      expect(statuses.slice(limited).every((s) => s === 429)).toBe(true);
     });
 
     it('allocates nothing for a credential the API rejects', async () => {
-      // A gremlin_oat_ prefix used to be enough to get an McpServer with every tool registered, a
-      // GremlinApi and a response cache, parked for thirty idle minutes -- with the token unchecked
-      // until the first tool call. So junk tokens could fill the table to MAX_SESSIONS and every
-      // later connection got a 503, including ones that would have authenticated.
-      const factory = vi.fn<ServerFactory>(
-        () => ({ connect: vi.fn().mockResolvedValue(undefined) }) as never,
-      );
+      const factory = vi.fn<ServerFactory>(credentialReportingServer);
       harness = await startApp(factory, async () => ({ status: 'invalid' }));
 
       const response = await mcpRequest(harness.origin, { token: TOKEN_A });
@@ -405,24 +449,17 @@ describe('MCP HTTP app', () => {
       expect(response.status).toBe(401);
       expect(response.headers.get('www-authenticate')).toContain('error="invalid_token"');
       expect(factory).not.toHaveBeenCalled();
-      expect(harness.app.sessionCount()).toBe(0);
     });
 
     it('probes once per credential rather than once per request', async () => {
-      // The flood this guards against is many distinct tokens, so each must cost one upstream
-      // probe and not one per request.
+      // With no session, every request authenticates; a cache is what keeps that to one upstream
+      // probe per credential.
       const validate = vi.fn<CredentialValidator>(async () => ok('user-a'));
       harness = await startApp(undefined, validate);
 
-      const first = await mcpRequest(harness.origin, { token: TOKEN_A });
-      const sessionId = first.headers.get('mcp-session-id')!;
-      await mcpRequest(harness.origin, {
-        token: TOKEN_A,
-        sessionId,
-        body: { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} },
-      });
-      // A second fresh connection on the same credential.
-      await mcpRequest(harness.origin, { token: TOKEN_A });
+      for (let i = 0; i < 3; i++) {
+        expect((await mcpRequest(harness.origin, { token: TOKEN_A })).status).toBe(200);
+      }
 
       expect(validate).toHaveBeenCalledTimes(1);
     });
@@ -432,7 +469,6 @@ describe('MCP HTTP app', () => {
       // would lock every user out of a working connector during an API blip.
       harness = await startApp(undefined, async (accessToken) => ({
         status: 'ok',
-        identity: { subject: credentialFingerprint(oauthCredential(accessToken)), unknown: true },
         credential: delegatedCredential(accessToken, async () => `exchanged-for-${accessToken}`),
       }));
 
@@ -441,92 +477,16 @@ describe('MCP HTTP app', () => {
       expect(response.status).toBe(200);
     });
 
-    it('survives the hourly token refresh it is meant to outlast', async () => {
-      // The defect this closes. The session was bound to sha256(token value), and Claude refreshes
-      // its access token about hourly -- so an hour in, every legitimate session was rejected with
-      // invalid_token and a fresh server, API client and cache allocated in its place. Binding to
-      // the user keeps the security property and survives rotation, which is the point of having
-      // refresh tokens at all.
-      // Captured so the assertion can be about the authority the session exercises, not just the
-      // status code. A 200 on its own passed even when the server was still authenticating with
-      // the token that opened the session, because `tools/list` never reaches the Gremlin API.
-      const built: GremlinCredential[] = [];
-      harness = await startApp(
-        (credential) => {
-          built.push(credential);
-          return createGremlinMcpServer(credential, DEFAULT_SERVICE_URL);
-        },
-        // Each token exchanges to its own upstream credential, as the real validator does.
-        async (accessToken) => ({
-          status: 'ok',
-          identity: { subject: 'company-1:user-1' },
-          credential: delegatedCredential(accessToken, async () => `exchanged-for-${accessToken}`),
-        }),
-      );
-
-      const initialized = await mcpRequest(harness.origin, { token: 'gremlin_oat_before_refresh' });
-      const sessionId = initialized.headers.get('mcp-session-id')!;
-
-      expect(built).toHaveLength(1);
-      expect(await authorizationHeader(built[0])).toBe('Bearer exchanged-for-gremlin_oat_before_refresh');
-
-      const afterRefresh = await mcpRequest(harness.origin, {
-        // A different token value for the same user, which is exactly what a refresh produces.
-        token: 'gremlin_oat_after_refresh',
-        sessionId,
-        body: { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} },
-      });
-
-      expect(afterRefresh.status).toBe(200);
-      expect(harness.app.sessionCount()).toBe(1);
-
-      // The session survived rotation without being rebuilt...
-      expect(built).toHaveLength(1);
-      // ...and the one server it kept now authenticates upstream with the token the caller is
-      // currently presenting, rather than the one that opened the session. Without this the
-      // session goes on acting under the first token's authority until that token expires, at
-      // which point every tool call fails while the transport still answers 200.
-      expect(await authorizationHeader(built[0])).toBe('Bearer exchanged-for-gremlin_oat_after_refresh');
-    });
-
-    it('attributes a source behind a private-address hop to the real caller', async () => {
-      // The rightmost hop is not necessarily the caller: depending on how this server is fronted,
-      // a load balancer may append its own private address last. Taking that verbatim would
-      // collapse every caller into one bucket and turn a per-source limit into a global one that
-      // throttles all users together.
-      harness = await startApp();
-      const statuses: number[] = [];
-
-      for (let i = 0; i < 25; i++) {
-        const response = await fetch(`${harness.origin}/mcp`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json, text/event-stream',
-            Authorization: `Bearer gremlin_oat_distinct_${i}`,
-            // Distinct real callers, each behind the same private infrastructure hop.
-            'X-Forwarded-For': `203.0.113.${i}, 10.0.0.5`,
-          },
-          body: JSON.stringify(INITIALIZE),
-        });
-        statuses.push(response.status);
-      }
-
-      // Each caller has its own budget, so none is refused for another's traffic.
-      expect(statuses.filter((s) => s === 429).length).toBe(0);
-    });
-
     it('caps upstream validations per source before they reach the authorization server', async () => {
-      // A flood of distinct junk tokens used to cost one token exchange each, all under this
-      // server's one client identity -- so one caller could spend the budget every user's exchanges
-      // share. A source over its bound is refused here and the validator is never called.
+      // A flood of distinct junk tokens would otherwise cost one token exchange each, all under
+      // this server's one client identity. A source over its bound is refused here and the
+      // validator is never called.
       const validate = vi.fn<CredentialValidator>(async () => ({ status: 'invalid' }));
       harness = await startApp(undefined, validate, { GREMLIN_MCP_MAX_VALIDATIONS_PER_MINUTE: '5' });
       const statuses: number[] = [];
 
       for (let i = 0; i < 12; i++) {
-        const response = await fromSource(harness.origin, '203.0.113.50', `gremlin_oat_junk_${i}`);
-        statuses.push(response.status);
+        statuses.push((await fromSource(harness.origin, '203.0.113.50', `gremlin_oat_junk_${i}`)).status);
       }
 
       expect(validate).toHaveBeenCalledTimes(5);
@@ -534,8 +494,20 @@ describe('MCP HTTP app', () => {
       expect(statuses.slice(5).every((s) => s === 429)).toBe(true);
     });
 
+    it('attributes a source behind a private-address hop to the real caller', async () => {
+      // A load balancer may append its own private address last. Taking that verbatim would
+      // collapse every caller into one bucket and turn a per-source limit into a global one.
+      harness = await startApp(undefined, undefined, { GREMLIN_MCP_MAX_VALIDATIONS_PER_MINUTE: '2' });
+      const statuses: number[] = [];
+
+      for (let i = 0; i < 10; i++) {
+        statuses.push((await fromSource(harness.origin, `203.0.113.${i}, 10.0.0.5`, `gremlin_oat_distinct_${i}`)).status);
+      }
+
+      expect(statuses.every((s) => s === 200)).toBe(true);
+    });
+
     it("keeps one source's flood from throttling another source", async () => {
-      // Junk is rejected; the bystander's real token is accepted.
       harness = await startApp(
         undefined,
         async (token) => (token === TOKEN_B ? ok('bystander') : { status: 'invalid' }),
@@ -545,9 +517,8 @@ describe('MCP HTTP app', () => {
       for (let i = 0; i < 10; i++) {
         await fromSource(harness.origin, '203.0.113.50', `gremlin_oat_junk_${i}`);
       }
-      const bystander = await fromSource(harness.origin, '203.0.113.51', TOKEN_B);
 
-      expect(bystander.status).toBe(200);
+      expect((await fromSource(harness.origin, '203.0.113.51', TOKEN_B)).status).toBe(200);
     });
 
     it('never throttles a credential it has already validated', async () => {
@@ -557,21 +528,90 @@ describe('MCP HTTP app', () => {
 
       expect((await fromSource(harness.origin, '203.0.113.60', TOKEN_A)).status).toBe(200);
       await fromSource(harness.origin, '203.0.113.60', 'gremlin_oat_other_1');
-      expect((await fromSource(harness.origin, '203.0.113.60', 'gremlin_oat_other_2')).status).toBe(
-        429,
-      );
+      expect((await fromSource(harness.origin, '203.0.113.60', 'gremlin_oat_other_2')).status).toBe(429);
       expect((await fromSource(harness.origin, '203.0.113.60', TOKEN_A)).status).toBe(200);
     });
 
-    it('gives a configured trusted source a larger allowance for both bounds', async () => {
+    it('does not count re-checking a known credential once its validation expires', async () => {
+      // Every request authenticates, so each active user is re-validated once a minute. Counting
+      // that would throttle a busy address's users every minute, mid-work.
+      harness = await startApp(undefined, undefined, { GREMLIN_MCP_MAX_VALIDATIONS_PER_MINUTE: '2' });
+
+      expect((await fromSource(harness.origin, '203.0.113.61', TOKEN_A)).status).toBe(200);
+      expect((await fromSource(harness.origin, '203.0.113.61', TOKEN_B)).status).toBe(200);
+      vi.setSystemTime(Date.now() + 61 * 1000);
+      harness.app.reapCaches();
+      const statuses = [];
+      for (const token of ['gremlin_oat_c', 'gremlin_oat_d', TOKEN_A, TOKEN_B, 'gremlin_oat_e']) {
+        statuses.push((await fromSource(harness.origin, '203.0.113.61', token)).status);
+      }
+      vi.useRealTimers();
+
+      expect(statuses).toEqual([200, 200, 200, 200, 429]);
+    });
+
+    it('shares one validation among parallel first requests with the same credential', async () => {
+      let validations = 0;
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      harness = await startApp(
+        undefined,
+        async () => {
+          validations++;
+          await gate;
+          return ok('user-a');
+        },
+        { GREMLIN_MCP_MAX_VALIDATIONS_PER_MINUTE: '2' },
+      );
+
+      const requests = Array.from({ length: 5 }, () => fromSource(harness!.origin, '203.0.113.62', TOKEN_A));
+      await vi.waitFor(() => expect(validations).toBe(1));
+      release();
+      const statuses = (await Promise.all(requests)).map((response) => response.status);
+
+      expect(statuses).toEqual([200, 200, 200, 200, 200]);
+      expect(validations).toBe(1);
+      // The four that waited took no slot, so the source still has its second.
+      expect((await fromSource(harness.origin, '203.0.113.62', TOKEN_B)).status).toBe(200);
+    });
+
+    it('counts re-checks of a known credential again once the authorization server fails it', async () => {
+      // Otherwise every retry during an outage would skip the limit and go upstream, for as long
+      // as the credential stayed known.
+      let available = true;
+      let validations = 0;
+      harness = await startApp(
+        undefined,
+        async () => {
+          validations++;
+          return available ? ok('user-a') : { status: 'unavailable' };
+        },
+        { GREMLIN_MCP_MAX_VALIDATIONS_PER_MINUTE: '2' },
+      );
+
+      expect((await fromSource(harness.origin, '203.0.113.63', TOKEN_A)).status).toBe(200);
+      vi.setSystemTime(Date.now() + 61 * 1000);
+      harness.app.reapCaches();
+      available = false;
+      const statuses = [];
+      for (let i = 0; i < 4; i++) {
+        statuses.push((await fromSource(harness.origin, '203.0.113.63', TOKEN_A)).status);
+      }
+      vi.useRealTimers();
+
+      // The first validation has left the minute's window: the failed re-check is counted after it
+      // is made, the next before, and that fills the source's two.
+      expect(statuses).toEqual([503, 503, 429, 429]);
+      expect(validations).toBe(3);
+    });
+
+    it('gives a configured trusted source a larger allowance', async () => {
       // An LLM vendor's users all arrive from a few addresses; the ordinary bound would make them
       // throttle each other. A trusted range gets its own raised bound instead.
       harness = await startApp(undefined, undefined, {
         GREMLIN_MCP_TRUSTED_SOURCE_CIDRS: '198.51.100.0/24',
         GREMLIN_MCP_MAX_VALIDATIONS_PER_MINUTE: '2',
         GREMLIN_MCP_MAX_VALIDATIONS_PER_MINUTE_TRUSTED: '30',
-        GREMLIN_MCP_MAX_NEW_SESSIONS_PER_MINUTE: '2',
-        GREMLIN_MCP_MAX_NEW_SESSIONS_PER_MINUTE_TRUSTED: '30',
       });
       const vendor: number[] = [];
       const other: number[] = [];
@@ -585,50 +625,78 @@ describe('MCP HTTP app', () => {
       expect(other.slice(2).every((s) => s === 429)).toBe(true);
     });
 
-    it('does not count requests that reuse an established session', async () => {
-      // A legitimate client makes many calls against one session and must never be throttled for
-      // it; only creation is bounded.
-      harness = await startApp();
-      const initialized = await mcpRequest(harness.origin, { token: TOKEN_A });
-      const sessionId = initialized.headers.get('mcp-session-id')!;
+    it('re-validates a credential once its outcome expires', async () => {
+      const validate = vi.fn<CredentialValidator>(async () => ok('user-a'));
+      harness = await startApp(undefined, validate);
 
-      for (let i = 0; i < 40; i++) {
-        const response = await mcpRequest(harness.origin, {
-          token: TOKEN_A,
-          sessionId,
-          body: { jsonrpc: '2.0', id: i + 2, method: 'tools/list', params: {} },
-        });
-        expect(response.status).toBe(200);
-      }
-    });
-  });
-
-  describe('session lifecycle', () => {
-    it('reports an unknown session rather than failing opaquely', async () => {
-      harness = await startApp();
-
-      const response = await mcpRequest(harness.origin, {
-        token: TOKEN_A,
-        sessionId: 'never-issued',
-        body: { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} },
-      });
-
-      expect(response.status).toBe(404);
-    });
-
-    it('reaps sessions left idle longer than the access token lives', async () => {
-      harness = await startApp();
-
-      await mcpRequest(harness.origin, { token: TOKEN_A });
-      expect(harness.app.sessionCount()).toBe(1);
-
-      // Idle past the timeout. An abandoned session must not pin a server object for longer than
-      // the credential that opened it is valid.
-      vi.setSystemTime(Date.now() + 31 * 60 * 1000);
-      harness.app.reapIdleSessions();
+      await (await mcpRequest(harness.origin, { token: TOKEN_A })).text();
+      vi.setSystemTime(Date.now() + 2 * 60 * 1000);
+      await (await mcpRequest(harness.origin, { token: TOKEN_A })).text();
       vi.useRealTimers();
 
-      expect(harness.app.sessionCount()).toBe(0);
+      expect(validate).toHaveBeenCalledTimes(2);
+    });
+
+    it('forgets a known credential once the hour it is remembered for has passed', async () => {
+      harness = await startApp(undefined, undefined, { GREMLIN_MCP_MAX_VALIDATIONS_PER_MINUTE: '1' });
+      expect((await fromSource(harness.origin, '203.0.113.80', TOKEN_A)).status).toBe(200);
+
+      vi.setSystemTime(Date.now() + 61 * 60 * 1000);
+      harness.app.reapCaches();
+      // A new credential takes the source's one validation for this minute.
+      expect((await fromSource(harness.origin, '203.0.113.80', TOKEN_B)).status).toBe(200);
+      const status = (await fromSource(harness.origin, '203.0.113.80', TOKEN_A)).status;
+      vi.useRealTimers();
+
+      // Still remembered, it would be exempt and get 200; forgotten, it is counted like any other.
+      expect(status).toBe(429);
+    });
+
+    it('stops treating a credential as known once it re-validates as invalid', async () => {
+      let revoked = false;
+      const validate = vi.fn<CredentialValidator>(async (accessToken) =>
+        revoked && accessToken === TOKEN_A ? { status: 'invalid' } : ok(`subject-for-${accessToken}`),
+      );
+      harness = await startApp(undefined, validate, { GREMLIN_MCP_MAX_VALIDATIONS_PER_MINUTE: '1' });
+      expect((await fromSource(harness.origin, '203.0.113.82', TOKEN_A)).status).toBe(200);
+
+      revoked = true;
+      vi.setSystemTime(Date.now() + 61 * 1000);
+      expect((await fromSource(harness.origin, '203.0.113.82', TOKEN_A)).status).toBe(401);
+      vi.setSystemTime(Date.now() + 61 * 1000);
+      harness.app.reapCaches();
+      expect((await fromSource(harness.origin, '203.0.113.82', TOKEN_B)).status).toBe(200);
+      const status = (await fromSource(harness.origin, '203.0.113.82', TOKEN_A)).status;
+      vi.useRealTimers();
+
+      // Still known, it would be exempt and checked upstream again; revoked, it is counted.
+      expect(status).toBe(429);
+      expect(validate).toHaveBeenCalledTimes(3);
+    });
+
+    it('stops treating a credential as known once its exchange is refused', async () => {
+      harness = await startApp(
+        credentialReportingServer,
+        async (accessToken) => ({
+          status: 'ok',
+          credential: delegatedCredential(accessToken, async () => {
+            throw new GremlinApiError('Token exchange failed', { isInputError: false, statusCode: 401, noRetry: true });
+          }),
+        }),
+        { GREMLIN_MCP_MAX_VALIDATIONS_PER_MINUTE: '1' },
+      );
+      const call = (token: string) =>
+        mcpRequest(harness!.origin, { token, body: callTool(2, 'whoami'), headers: { 'X-Forwarded-For': '203.0.113.81' } });
+      expect((await call(TOKEN_A)).status).toBe(200);
+
+      vi.setSystemTime(Date.now() + 61 * 1000);
+      harness.app.reapCaches();
+      expect((await fromSource(harness.origin, '203.0.113.81', TOKEN_B)).status).toBe(200);
+      const status = (await fromSource(harness.origin, '203.0.113.81', TOKEN_A)).status;
+      vi.useRealTimers();
+
+      // Still known, it would be exempt and validate again; refused, it is counted like any other.
+      expect(status).toBe(429);
     });
   });
 
@@ -645,7 +713,6 @@ describe('MCP HTTP app', () => {
       'user_agent.name',
       'gremlin.mcp.rejection.reason',
       'gremlin.mcp.source.trusted',
-      'gremlin.mcp.session.end_reason',
     ];
 
     let collected: ReturnType<typeof collectMetrics>;
@@ -656,23 +723,26 @@ describe('MCP HTTP app', () => {
 
     afterEach(() => collected.stop());
 
-    async function sessionEnds() {
-      return (await collected.points('mcp.server.session.duration')).map((point) => ({
-        reason: point.attributes['gremlin.mcp.session.end_reason'],
-        count: (point.value as { count: number }).count,
-      }));
+    async function operations() {
+      return (await collected.points('mcp.server.operation.duration')).map((point) => point.attributes);
+    }
+
+    /** Waits for the metric a handler records once it settles, which can be after the HTTP exchange ends. */
+    async function operationsOnceRecorded(count: number) {
+      for (let i = 0; i < 100 && (await operations()).length < count; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      return operations();
     }
 
     it('counts each rejection by reason and whether the source is trusted', async () => {
-      harness = await startApp(undefined, undefined, { GREMLIN_MCP_TRUSTED_SOURCE_CIDRS: '203.0.113.0/24' });
+      harness = await startApp(undefined, async () => ({ status: 'invalid' }), {
+        GREMLIN_MCP_TRUSTED_SOURCE_CIDRS: '203.0.113.0/24',
+      });
 
       await mcpRequest(harness.origin, {});
-      await fetch(`${harness.origin}/mcp`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '203.0.113.70' },
-        body: JSON.stringify(INITIALIZE),
-      });
-      await mcpRequest(harness.origin, { token: TOKEN_A, sessionId: 'never-issued' });
+      await mcpRequest(harness.origin, { headers: { 'X-Forwarded-For': '203.0.113.70' } });
+      await mcpRequest(harness.origin, { token: TOKEN_A });
 
       const rejections = (await collected.points('gremlin.mcp.requests.rejected')).map((point) => ({
         ...point.attributes,
@@ -682,350 +752,169 @@ describe('MCP HTTP app', () => {
         expect.arrayContaining([
           { 'gremlin.mcp.rejection.reason': 'no_token', 'gremlin.mcp.source.trusted': false, count: 1 },
           { 'gremlin.mcp.rejection.reason': 'no_token', 'gremlin.mcp.source.trusted': true, count: 1 },
-          {
-            'gremlin.mcp.rejection.reason': 'session_not_found',
-            'gremlin.mcp.source.trusted': false,
-            count: 1,
-          },
+          { 'gremlin.mcp.rejection.reason': 'invalid_token', 'gremlin.mcp.source.trusted': false, count: 1 },
         ]),
       );
     });
 
-    it('tracks active sessions and records how each one ended', async () => {
+    it('records each operation with the revision it names', async () => {
       harness = await startApp();
 
-      const closing = await mcpRequest(harness.origin, { token: TOKEN_A });
-      await mcpRequest(harness.origin, { token: TOKEN_A });
-      await mcpRequest(harness.origin, { token: TOKEN_A });
-      const [active] = await collected.points('gremlin.mcp.sessions.active');
-      expect(active.value).toBe(3);
+      await (await mcpRequest(harness.origin, { token: TOKEN_A })).text();
+      await (await mcpRequest(harness.origin, { token: TOKEN_A, body: callTool(2, 'whoami') })).text();
+      await (await mcpRequest(harness.origin, { token: TOKEN_A, body: callTool(3, 'no_such_tool') })).text();
 
-      await deleteSession(harness.origin, closing.headers.get('mcp-session-id')!);
-      vi.setSystemTime(Date.now() + 31 * 60 * 1000);
-      await mcpRequest(harness.origin, { token: TOKEN_A });
-      harness.app.reapIdleSessions();
-      vi.useRealTimers();
-      await harness.app.closeAll();
-
-      expect((await collected.points('gremlin.mcp.sessions.active'))[0].value).toBe(0);
-      expect(await sessionEnds()).toEqual(
-        expect.arrayContaining([
-          { reason: 'closed', count: 1 },
-          { reason: 'reaped', count: 2 },
-          { reason: 'shutdown', count: 1 },
-        ]),
-      );
+      expect(await operationsOnceRecorded(3)).toEqual([
+        {
+          'mcp.method.name': 'tools/list',
+          'mcp.protocol.version': REVISION,
+          'network.transport': 'tcp',
+          'network.protocol.name': 'http',
+          'user_agent.name': 'test-client',
+        },
+        expect.objectContaining({ 'mcp.method.name': 'tools/call', 'gen_ai.tool.name': '_OTHER' }),
+        expect.objectContaining({ 'gen_ai.tool.name': '_OTHER', 'error.type': 'tool_error' }),
+      ]);
+      // whoami is not one of this server's registered tools, so it is labelled _OTHER too.
+      expect((await operations())[1]['error.type']).toBeUndefined();
     });
 
-    it('labels no metric with a user, company, session id or token', async () => {
-      harness = await startApp(credentialReportingServer);
+    it('records a call whose client went away as a transport error', async () => {
+      const gated = gatedServer();
+      harness = await startApp(() => gated.server);
 
-      const initialized = await mcpRequest(harness.origin, { token: TOKEN_A });
-      const sessionId = initialized.headers.get('mcp-session-id')!;
-      await rpcBody(await mcpRequest(harness.origin, { token: TOKEN_A, sessionId, body: callWhoami(2) }));
+      const aborter = new AbortController();
+      const closed = harness.nextResponseClosed();
+      const call = mcpRequest(harness.origin, { token: TOKEN_A, body: callTool(2, 'wait'), signal: aborter.signal });
+      await gated.started;
+      aborter.abort();
+      await call.catch(() => undefined);
+      // Released only once the server has seen the connection drop, as a real disconnect would be.
+      await closed;
+      gated.release();
+
+      expect(await operationsOnceRecorded(1)).toEqual([
+        expect.objectContaining({ 'mcp.method.name': 'tools/call', 'error.type': 'transport_error' }),
+      ]);
+    });
+
+    it('labels a revision it does not know as _OTHER, since the client chose the value', async () => {
+      harness = await startApp();
+      const body = { ...LIST_TOOLS, params: { _meta: { ...ENVELOPE, 'io.modelcontextprotocol/protocolVersion': 'attacker-label' } } };
+
+      await (await mcpRequest(harness.origin, { token: TOKEN_A, body, headers: { 'mcp-protocol-version': 'attacker-label' } })).text();
+
+      expect(await operationsOnceRecorded(1)).toEqual([expect.objectContaining({ 'mcp.protocol.version': '_OTHER' })]);
+    });
+
+    it('records a call cut off by shutdown as session_closed', async () => {
+      const gated = gatedServer();
+      harness = await startApp(() => gated.server);
+
+      const call = mcpRequest(harness.origin, { token: TOKEN_A, body: callTool(2, 'wait') });
+      await gated.started;
+      await harness.app.close();
+      await call.then((response) => response.text()).catch(() => undefined);
+      gated.release();
+
+      expect(await operationsOnceRecorded(1)).toEqual([
+        expect.objectContaining({ 'mcp.method.name': 'tools/call', 'error.type': 'session_closed' }),
+      ]);
+    });
+
+    it('labels no metric with a user, company or token', async () => {
+      harness = await startApp();
+
+      await rpcBody(await mcpRequest(harness.origin, { token: TOKEN_A, body: callTool(2, 'whoami') }));
       await mcpRequest(harness.origin, {});
-      await deleteSession(harness.origin, sessionId);
 
       const attributes = await collected.attributes();
       expect(attributes.length).toBeGreaterThan(0);
       for (const recorded of attributes) {
         expect(ALLOWED_ATTRIBUTES).toEqual(expect.arrayContaining(Object.keys(recorded)));
         const values = JSON.stringify(Object.values(recorded));
-        for (const identifying of [TOKEN_A, `subject-for-${TOKEN_A}`, sessionId]) {
+        for (const identifying of [TOKEN_A, `subject-for-${TOKEN_A}`]) {
           expect(values).not.toContain(identifying);
         }
       }
     });
-
-    async function operations() {
-      return (await collected.points('mcp.server.operation.duration')).map((point) => ({
-        method: point.attributes['mcp.method.name'],
-        error: point.attributes['error.type'],
-      }));
-    }
-
-    /** Waits for the metric a handler records once it settles, which is after the HTTP exchange ends. */
-    async function operationsOnceRecorded(count: number) {
-      for (let i = 0; i < 100 && (await operations()).length < count; i++) {
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      }
-      return operations();
-    }
-
-    it('records each operation a session serves', async () => {
-      harness = await startApp(credentialReportingServer);
-
-      const sessionId = await openSession(harness.origin);
-      await rpcBody(await mcpRequest(harness.origin, { token: TOKEN_A, sessionId, body: callWhoami(2) }));
-
-      expect(await operations()).toEqual([
-        { method: 'initialize', error: undefined },
-        { method: 'tools/call', error: undefined },
-      ]);
-    });
-
-    it('records a call whose client went away as a transport error', async () => {
-      const gated = gatedServer();
-      harness = await startApp(() => gated.server);
-      const sessionId = await openSession(harness.origin);
-
-      const aborter = new AbortController();
-      const closed = harness.nextResponseClosed();
-      const call = mcpRequest(harness.origin, { token: TOKEN_A, sessionId, body: callWait, signal: aborter.signal });
-      await gated.started;
-      aborter.abort();
-      await call.catch(() => undefined);
-      // The call's response closes unfinished once the server sees the client go; only then is the
-      // tool let finish, as it would after a real disconnect.
-      await closed;
-      gated.release();
-
-      expect(await operationsOnceRecorded(2)).toEqual([
-        { method: 'initialize', error: undefined },
-        { method: 'tools/call', error: 'transport_error' },
-      ]);
-    });
-
-    it('records a call cut off by its session closing', async () => {
-      const gated = gatedServer();
-      harness = await startApp(() => gated.server);
-      const sessionId = await openSession(harness.origin);
-
-      const call = mcpRequest(harness.origin, { token: TOKEN_A, sessionId, body: callWait });
-      await gated.started;
-      await (await deleteSession(harness.origin, sessionId)).text();
-      gated.release();
-      await call.then((response) => response.text()).catch(() => undefined);
-
-      expect(await operationsOnceRecorded(2)).toEqual([
-        { method: 'initialize', error: undefined },
-        { method: 'tools/call', error: 'session_closed' },
-      ]);
-      expect(harness.app.sessionCount()).toBe(0);
-      expect(await sessionEnds()).toEqual([{ reason: 'closed', count: 1 }]);
-    });
-  });
-  describe('elicitation on a session', () => {
-    /** A server whose one tool, `confirm`, asks the client and reports what it answered. */
-    function confirmingServer(): McpServer {
-      const server = new McpServer({ name: 'confirming', version: '1' });
-      server.registerTool('confirm', { title: 'confirm', description: 'Asks the client', inputSchema: {} }, async () => {
-        const answer = await server.server.elicitInput({
-          message: 'Proceed?',
-          requestedSchema: { type: 'object', properties: { confirmed: { type: 'boolean' } }, required: ['confirmed'] },
-        });
-        return { content: [{ type: 'text' as const, text: JSON.stringify(answer) }] };
-      });
-      return server;
-    }
-
-    /** Yields each JSON-RPC message of an SSE response as it arrives. */
-    async function* sseMessages(response: Response): AsyncGenerator<any> {
-      const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
-      let buffered = '';
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) return;
-        buffered += value;
-        let end;
-        while ((end = buffered.indexOf('\n\n')) !== -1) {
-          const data = buffered
-            .slice(0, end)
-            .split('\n')
-            .filter((line) => line.startsWith('data:'))
-            .map((line) => line.slice(5).trim())
-            .join('');
-          buffered = buffered.slice(end + 2);
-          if (data) yield JSON.parse(data);
-        }
-      }
-    }
-
-    /** The next message, or a failure naming what never arrived, well before the test timeout. */
-    async function next(messages: AsyncGenerator<any>, what: string): Promise<any> {
-      let timer: NodeJS.Timeout | undefined;
-      const late = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`no ${what} within 5s`)), 5000);
-      });
-      try {
-        return (await Promise.race([messages.next(), late])).value;
-      } finally {
-        clearTimeout(timer);
-      }
-    }
-
-    it.each([
-      ['accepts', { action: 'accept', content: { confirmed: true } }],
-      ['declines', { action: 'decline' }],
-    ])('carries the request to the client and its answer back to the call when the client %s', async (_label, answer) => {
-      harness = await startApp(confirmingServer);
-      const initialized = await mcpRequest(harness.origin, {
-        token: TOKEN_A,
-        body: { ...INITIALIZE, params: { ...INITIALIZE.params, capabilities: { elicitation: {} } } },
-      });
-      await initialized.text();
-      const sessionId = initialized.headers.get('mcp-session-id')!;
-      await (await mcpRequest(harness.origin, { token: TOKEN_A, sessionId, body: INITIALIZED })).text();
-
-      // A real client opens the standalone stream, which is where a request not tied to a call goes.
-      const standalone = await fetch(`${harness.origin}/mcp`, {
-        method: 'GET',
-        headers: { Authorization: `Bearer ${TOKEN_A}`, Accept: 'text/event-stream', 'mcp-session-id': sessionId },
-      });
-      const pushed = sseMessages(standalone);
-      const call = await mcpRequest(harness.origin, {
-        token: TOKEN_A,
-        sessionId,
-        body: { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'confirm', arguments: {} } },
-      });
-      expect(call.headers.get('content-type')).toBe('text/event-stream');
-      const messages = sseMessages(call);
-
-      const asked = await next(pushed, 'elicitation request on the standalone stream');
-      expect(asked).toMatchObject({ jsonrpc: '2.0', method: 'elicitation/create', params: { message: 'Proceed?' } });
-      const replied = await mcpRequest(harness.origin, {
-        token: TOKEN_A,
-        sessionId,
-        body: { jsonrpc: '2.0', id: asked.id, result: answer },
-      });
-      expect(replied.status).toBe(202);
-
-      const result = await next(messages, 'tool result on the call stream');
-      expect(result).toEqual({
-        jsonrpc: '2.0',
-        id: 2,
-        result: { content: [{ type: 'text', text: JSON.stringify(answer) }] },
-      });
-    });
   });
 
   /**
-   * Pins the HTTP an existing client receives on a session: status, the headers a client reads,
-   * and the raw body, including SSE framing. A diff here is a compatibility change to review, not a
-   * fixture to regenerate.
+   * Pins the HTTP a client receives: status, the headers a client reads, and the raw body. A diff
+   * here is a compatibility change to review, not a fixture to regenerate.
    */
-  describe('HTTP framing on a session', () => {
+  describe('HTTP framing', () => {
     const FRAMING_HEADERS = ['content-type', 'cache-control', 'allow', 'mcp-session-id'];
 
-    /** A POST with headers or a body `mcpRequest` would not send. */
-    function rawPost(origin: string, headers: Record<string, string>, body: string) {
-      return fetch(`${origin}/mcp`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${TOKEN_A}`, ...headers },
-        body,
-      });
-    }
-
-    async function framing(response: Response, sessionId?: string) {
-      const redact = (text: string) => (sessionId ? text.split(sessionId).join('<session id>') : text);
+    async function framing(response: Response) {
       const headers: Record<string, string> = {};
       for (const name of FRAMING_HEADERS) {
         const value = response.headers.get(name);
-        if (value !== null) headers[name] = name === 'mcp-session-id' ? '<session id>' : value;
+        if (value !== null) headers[name] = value;
       }
-      return { status: response.status, headers, body: redact(await response.text()) };
+      return { status: response.status, headers, body: await response.text() };
     }
 
-    const onSession = (body: unknown) => (origin: string, sessionId: string) =>
-      mcpRequest(origin, { token: TOKEN_A, sessionId, body });
+    /** A POST with headers or a body `mcpRequest` would not send. */
+    const rawPost = (headers: Record<string, string>, body: string) => (origin: string) =>
+      fetch(`${origin}/mcp`, { method: 'POST', headers: { Authorization: `Bearer ${TOKEN_A}`, ...headers }, body });
 
-    it('answers initialize the same way', async () => {
-      harness = await startApp(credentialReportingServer);
-      const response = await mcpRequest(harness.origin, { token: TOKEN_A });
-      expect(response.headers.get('mcp-session-id')).toMatch(/^[0-9a-f-]{36}$/);
-      expect(await framing(response)).toMatchSnapshot();
+    const JSON_HEADERS = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' };
+
+    it.each<[string, (origin: string) => Promise<Response>]>([
+      ['server/discover', (origin) => mcpRequest(origin, { token: TOKEN_A, body: rpc(1, 'server/discover') })],
+      ['tools/list', (origin) => mcpRequest(origin, { token: TOKEN_A })],
+      ['a tool call', (origin) => mcpRequest(origin, { token: TOKEN_A, body: callTool(2, 'whoami') })],
+      ['an unknown tool', (origin) => mcpRequest(origin, { token: TOKEN_A, body: callTool(3, 'no_such_tool') })],
+      ['a 2025-era initialize', (origin) => mcpRequest(origin, { token: TOKEN_A, body: INITIALIZE })],
+      [
+        'a 2026 header on a request with no envelope',
+        rawPost({ ...JSON_HEADERS, 'mcp-protocol-version': REVISION, 'mcp-method': 'tools/list' }, JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/list', params: {} })),
+      ],
+      ['malformed JSON', rawPost(JSON_HEADERS, '{"jsonrpc":')],
+      ['a non-JSON content type', rawPost({ ...JSON_HEADERS, 'Content-Type': 'text/plain' }, JSON.stringify(LIST_TOOLS))],
+      ['a GET', (origin) => fetch(`${origin}/mcp`, { headers: { Authorization: `Bearer ${TOKEN_A}`, Accept: 'text/event-stream' } })],
+      ['a DELETE', (origin) => fetch(`${origin}/mcp`, { method: 'DELETE', headers: { Authorization: `Bearer ${TOKEN_A}` } })],
+    ])('answers %s', async (_label, send) => {
+      harness = await startApp();
+      expect(await framing(await send(harness.origin))).toMatchSnapshot();
+    });
+  });
+});
+
+describe('exchangeForApiCredential', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('retries a call the API refuses with a newly exchanged token', async () => {
+    let minted = 0;
+    const presented: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string | URL, init: RequestInit) => {
+      if (String(url).endsWith('/oauth2/token')) {
+        minted++;
+        return new Response(JSON.stringify({ access_token: `exchanged-${minted}`, expires_in: 300 }), { status: 200 });
+      }
+      const authorization = (init.headers as Record<string, string>)['Authorization']!;
+      presented.push(authorization);
+      return authorization === 'Bearer exchanged-1'
+        ? new Response('', { status: 401 })
+        : new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } });
+    }));
+    const exchanger = new TokenExchanger({
+      tokenEndpoint: 'https://api.gremlin.com/v1/oauth2/token',
+      clientId: 'gremlin_oid_mcp',
+      clientSecret: 'shhh',
+      targetResource: 'https://api.gremlin.com',
     });
 
-    it.each<[string, (origin: string, sessionId: string) => Promise<Response>]>([
-      ['the initialized notification', onSession(INITIALIZED)],
-      ['a tool call', onSession(callWhoami(2))],
-      [
-        'a batch of two requests',
-        onSession([
-          { jsonrpc: '2.0', id: 3, method: 'tools/list', params: {} },
-          { jsonrpc: '2.0', id: 4, method: 'ping' },
-        ]),
-      ],
-      [
-        'a POST that accepts only JSON',
-        (origin, sessionId) =>
-          rawPost(
-            origin,
-            { 'Content-Type': 'application/json', Accept: 'application/json', 'mcp-session-id': sessionId },
-            JSON.stringify(callWhoami(5)),
-          ),
-      ],
-      [
-        'a POST with a non-JSON content type',
-        (origin, sessionId) =>
-          rawPost(
-            origin,
-            { 'Content-Type': 'text/plain', Accept: 'application/json, text/event-stream', 'mcp-session-id': sessionId },
-            JSON.stringify(callWhoami(6)),
-          ),
-      ],
-      [
-        'malformed JSON',
-        (origin, sessionId) =>
-          rawPost(
-            origin,
-            { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'mcp-session-id': sessionId },
-            '{"jsonrpc":',
-          ),
-      ],
-      ['a second initialize on the session', onSession(INITIALIZE)],
-      [
-        'an unsupported protocol version header',
-        (origin, sessionId) =>
-          rawPost(
-            origin,
-            {
-              'Content-Type': 'application/json',
-              Accept: 'application/json, text/event-stream',
-              'mcp-session-id': sessionId,
-              'mcp-protocol-version': '1999-01-01',
-            },
-            JSON.stringify(callWhoami(7)),
-          ),
-      ],
-      [
-        'a request with no session id',
-        (origin) => mcpRequest(origin, { token: TOKEN_A, body: { jsonrpc: '2.0', id: 8, method: 'tools/list', params: {} } }),
-      ],
-      ['DELETE of the session', deleteSession],
-      [
-        'a request after DELETE',
-        async (origin, sessionId) => {
-          await (await deleteSession(origin, sessionId)).text();
-          return onSession(callWhoami(9))(origin, sessionId);
-        },
-      ],
-      [
-        'an unsupported method',
-        (origin, sessionId) =>
-          fetch(`${origin}/mcp`, {
-            method: 'PUT',
-            headers: { Authorization: `Bearer ${TOKEN_A}`, 'mcp-session-id': sessionId },
-          }),
-      ],
-    ])('answers %s the same way', async (_label, send) => {
-      harness = await startApp(credentialReportingServer);
-      const sessionId = await openSession(harness.origin);
-      expect(await framing(await send(harness.origin, sessionId), sessionId)).toMatchSnapshot();
-    });
+    const outcome = await exchangeForApiCredential(exchanger)(TOKEN_A);
+    if (outcome.status !== 'ok') throw new Error(`validation failed: ${outcome.status}`);
+    const result = await new GremlinApi(outcome.credential, DEFAULT_SERVICE_URL).execute('GET', 'services/abc-123');
 
-    it('opens the standalone event stream the same way', async () => {
-      harness = await startApp(credentialReportingServer);
-      const sessionId = await openSession(harness.origin);
-      const aborter = new AbortController();
-      const response = await fetch(`${harness.origin}/mcp`, {
-        method: 'GET',
-        headers: { Authorization: `Bearer ${TOKEN_A}`, Accept: 'text/event-stream', 'mcp-session-id': sessionId },
-        signal: aborter.signal,
-      });
-      const { status, headers } = await framing(new Response(null, response), sessionId);
-      aborter.abort();
-      expect({ status, headers }).toMatchSnapshot();
-    });
+    expect(result.status).toBe(200);
+    expect(presented).toEqual(['Bearer exchanged-1', 'Bearer exchanged-2']);
+    expect(minted).toBe(2);
   });
 });
