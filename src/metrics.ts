@@ -137,7 +137,7 @@ export function createMcpMetrics(transport: keyof typeof TRANSPORT_ATTRIBUTES) {
   const sessionsActive = meter.createUpDownCounter(SESSIONS_ACTIVE, { unit: '{session}' });
   const requestsRejected = meter.createCounter(REQUESTS_REJECTED, { unit: '{request}' });
 
-  return {
+  const mcpMetrics = {
     rejected(reason: RejectionReason, trusted: boolean): void {
       requestsRejected.add(1, { [ATTR_REJECTION_REASON]: reason, [ATTR_SOURCE_TRUSTED]: trusted });
     },
@@ -166,24 +166,49 @@ export function createMcpMetrics(transport: keyof typeof TRANSPORT_ATTRIBUTES) {
      * @param isKnownTool whether a client-supplied tool name is registered; others become `_OTHER`
      */
     observeOperations(transport: Transport, isKnownTool: (name: string) => boolean): void {
-      const pending = new Map<
-        RequestId,
-        {
-          startedAt: number;
-          method: string;
-          client?: string;
-          tool?: string;
-          unknownTool?: boolean;
-          signal?: AbortSignal;
+      const operations = mcpMetrics.operations(isKnownTool);
+
+      const receive = transport.onmessage;
+      transport.onmessage = (message, extra) => {
+        operations.received(message, extra?.request?.signal);
+        receive?.(message, extra);
+      };
+
+      // Finished once the send settles: a client that has gone never received the response. The
+      // HTTP transport reports that by aborting the request's signal rather than by failing the send.
+      const send = transport.send.bind(transport);
+      transport.send = async (message, options) => {
+        try {
+          await send(message, options);
+        } catch (error) {
+          operations.failed(message);
+          throw error;
         }
-      >();
-      let protocolVersion: string | undefined;
+        operations.sent(message);
+      };
+
+      // Closing a session abandons whatever it was still serving, which then never gets a response.
+      const close = transport.onclose;
+      transport.onclose = () => {
+        operations.abandonAll();
+        close?.();
+      };
+    },
+
+    /**
+     * The bookkeeping behind {@link observeOperations}, for a caller that sees the messages without
+     * owning a transport: feed it each message received and each response once it has been sent.
+     */
+    operations(isKnownTool: (name: string) => boolean) {
+      const pending = new Map<RequestId, PendingOperation>();
+      let negotiatedVersion: string | undefined;
       let sessionClient: string | undefined;
 
       function finish(id: RequestId, outcome: Attributes): void {
         const request = pending.get(id);
         if (!request) return;
         pending.delete(id);
+        const protocolVersion = negotiatedVersion;
         operationDuration.record((performance.now() - request.startedAt) / MS_PER_SECOND, {
           ...transportAttributes,
           [ATTR_MCP_METHOD_NAME]: request.method,
@@ -197,41 +222,12 @@ export function createMcpMetrics(transport: keyof typeof TRANSPORT_ATTRIBUTES) {
         });
       }
 
-      const receive = transport.onmessage;
-      transport.onmessage = (message, extra) => {
-        if (isJSONRPCRequest(message)) {
-          const name = message.params?.name;
-          const isInitialize = message.method === METHOD_INITIALIZE;
-          const client = clientNameOf(
-            message.params?._meta?.[CLIENT_INFO_META_KEY] ?? (isInitialize ? message.params?.clientInfo : undefined),
-          );
-          if (isInitialize && client) sessionClient = client;
-          pending.set(message.id, {
-            startedAt: performance.now(),
-            signal: extra?.request?.signal,
-            method: CLIENT_REQUEST_METHODS.has(message.method) ? message.method : OTHER,
-            client: client ?? sessionClient,
-            ...(message.method === METHOD_TOOLS_CALL && {
-              tool: typeof name === 'string' && isKnownTool(name) ? name : OTHER,
-              unknownTool: typeof name === 'string' && !isKnownTool(name),
-            }),
-          });
-        } else if (isJSONRPCNotification(message) && message.method === NOTIFICATION_CANCELLED) {
-          // The SDK sends no response to a cancelled request.
-          const id = message.params?.requestId;
-          if (typeof id === 'string' || typeof id === 'number') {
-            finish(id, { [ATTR_ERROR_TYPE]: ERROR_TYPE_CANCELLED });
-          }
-        }
-        receive?.(message, extra);
-      };
-
       /** The request a message answers and how it went; undefined when it is not a response. */
       function responseTo(message: JSONRPCMessage): { id: RequestId; outcome: Attributes } | undefined {
         if (isJSONRPCResultResponse(message)) {
           const { result } = message;
           if (pending.get(message.id)?.method === METHOD_INITIALIZE && typeof result.protocolVersion === 'string') {
-            protocolVersion = result.protocolVersion;
+            negotiatedVersion = result.protocolVersion;
           }
           return {
             id: message.id,
@@ -256,33 +252,68 @@ export function createMcpMetrics(transport: keyof typeof TRANSPORT_ATTRIBUTES) {
         return undefined;
       }
 
-      // Finished once the send settles: a client that has gone never received the response. The
-      // HTTP transport reports that by aborting the request's signal rather than by failing the send.
-      const send = transport.send.bind(transport);
-      transport.send = async (message, options) => {
-        const response = responseTo(message);
-        try {
-          await send(message, options);
-        } catch (error) {
-          if (response) finish(response.id, { [ATTR_ERROR_TYPE]: ERROR_TYPE_TRANSPORT_ERROR });
-          throw error;
-        }
-        if (response) {
+      return {
+        /** @param signal aborted when the client goes away before the response is written */
+        received(message: JSONRPCMessage, signal?: AbortSignal): void {
+          if (isJSONRPCRequest(message)) {
+            const name = message.params?.name;
+            const isInitialize = message.method === METHOD_INITIALIZE;
+            const client = clientNameOf(
+              message.params?._meta?.[CLIENT_INFO_META_KEY] ?? (isInitialize ? message.params?.clientInfo : undefined),
+            );
+            if (isInitialize && client) sessionClient = client;
+            pending.set(message.id, {
+              startedAt: performance.now(),
+              signal,
+              method: CLIENT_REQUEST_METHODS.has(message.method) ? message.method : OTHER,
+              client: client ?? sessionClient,
+              ...(message.method === METHOD_TOOLS_CALL && {
+                tool: typeof name === 'string' && isKnownTool(name) ? name : OTHER,
+                unknownTool: typeof name === 'string' && !isKnownTool(name),
+              }),
+            });
+          } else if (isJSONRPCNotification(message) && message.method === NOTIFICATION_CANCELLED) {
+            // The SDK sends no response to a cancelled request.
+            const id = message.params?.requestId;
+            if (typeof id === 'string' || typeof id === 'number') {
+              finish(id, { [ATTR_ERROR_TYPE]: ERROR_TYPE_CANCELLED });
+            }
+          }
+        },
+
+        /** A message was sent; if it answers a request, that request is finished. */
+        sent(message: JSONRPCMessage): void {
+          const response = responseTo(message);
+          if (!response) return;
           const undelivered = pending.get(response.id)?.signal?.aborted;
           finish(response.id, undelivered ? { [ATTR_ERROR_TYPE]: ERROR_TYPE_TRANSPORT_ERROR } : response.outcome);
-        }
-      };
+        },
 
-      // Closing a session abandons whatever it was still serving, which then never gets a response.
-      const close = transport.onclose;
-      transport.onclose = () => {
-        for (const id of [...pending.keys()]) {
-          finish(id, { [ATTR_ERROR_TYPE]: ERROR_TYPE_SESSION_CLOSED });
-        }
-        close?.();
+        /** Sending a message failed, so the request it answers never got its response. */
+        failed(message: JSONRPCMessage): void {
+          const response = responseTo(message);
+          if (response) finish(response.id, { [ATTR_ERROR_TYPE]: ERROR_TYPE_TRANSPORT_ERROR });
+        },
+
+        /** Every request still waiting is finished as `session_closed`. */
+        abandonAll(): void {
+          for (const id of [...pending.keys()]) {
+            finish(id, { [ATTR_ERROR_TYPE]: ERROR_TYPE_SESSION_CLOSED });
+          }
+        },
       };
     },
   };
+  return mcpMetrics;
+}
+
+interface PendingOperation {
+  startedAt: number;
+  method: string;
+  client?: string;
+  tool?: string;
+  unknownTool?: boolean;
+  signal?: AbortSignal;
 }
 
 /** The name from a client's self-reported `clientInfo`, cut to {@link MAX_CLIENT_NAME_LENGTH}. */
