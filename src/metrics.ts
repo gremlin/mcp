@@ -17,6 +17,7 @@ import {
   isJSONRPCRequest,
   isJSONRPCResultResponse,
   PROTOCOL_VERSION_META_KEY,
+  ProtocolErrorCode,
   SUPPORTED_PROTOCOL_VERSIONS,
   type JSONRPCMessage,
   type RequestId,
@@ -209,10 +210,11 @@ export function createMcpMetrics(transport: keyof typeof TRANSPORT_ATTRIBUTES) {
           };
         }
         if (isJSONRPCErrorResponse(message) && message.id !== undefined) {
-          // SDK v2 answers a call to an unknown tool with a JSON-RPC error where v1 sent an isError
-          // result; it is recorded as v1 recorded it, as tool_error alone.
+          // SDK v2 answers a call to an unknown tool with -32602 where v1 sent an isError result; it
+          // is recorded as v1 recorded it, as tool_error alone. Only that code: a refusal such as
+          // -32022 comes before any server is built, when no tool name is known yet.
           const call = pending.get(message.id)?.toolCall;
-          if (call && typeof call.name === 'string' && !isKnown(call)) {
+          if (message.error.code === ProtocolErrorCode.InvalidParams && call && typeof call.name === 'string' && !isKnown(call)) {
             return { id: message.id, outcome: { [ATTR_ERROR_TYPE]: ERROR_TYPE_TOOL_ERROR } };
           }
           const code = String(message.error.code);

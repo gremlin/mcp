@@ -132,6 +132,16 @@ describe('observeOperations', () => {
     ]);
   });
 
+  it('records any other error on a call to an unknown tool by its code', async () => {
+    // An unsupported-revision refusal comes before any server is built, so no tool is known yet.
+    mcp.request(1, 'tools/call', { name: 'not-a-tool' });
+    await mcp.error(1, -32022);
+
+    expect(await operations()).toEqual([
+      expect.objectContaining({ 'gen_ai.tool.name': '_OTHER', 'error.type': '-32022', 'rpc.response.status_code': '-32022' }),
+    ]);
+  });
+
   it('records the JSON-RPC error for an unknown tool as tool_error, as v1 recorded its isError result, and keeps unknown names out of the labels', async () => {
     mcp.request(1, 'tools/call', { name: 'not-a-tool' });
     await mcp.error(1, -32602);
