@@ -237,18 +237,4 @@ describe('TokenExchanger', () => {
 
     expect(exchanger.size()).toBe(1);
   });
-
-  it('forgets a token on request', async () => {
-    const fetchMock = stubFetch(() => ({
-      status: 200,
-      body: { access_token: 'gremlin_oat_api', expires_in: 300 },
-    }));
-    const exchanger = new TokenExchanger(CONFIG);
-
-    await exchanger.exchange(SUBJECT);
-    exchanger.forget(SUBJECT);
-    await exchanger.exchange(SUBJECT);
-
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-  });
 });

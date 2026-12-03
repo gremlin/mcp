@@ -17,6 +17,7 @@ import {
   isJSONRPCRequest,
   isJSONRPCResultResponse,
   PROTOCOL_VERSION_META_KEY,
+  SUPPORTED_PROTOCOL_VERSIONS,
   type JSONRPCMessage,
   type RequestId,
   type Transport,
@@ -25,14 +26,10 @@ import {
 const METER_NAME = 'gremlin-mcp';
 
 const OPERATION_DURATION = 'mcp.server.operation.duration';
-const SESSION_DURATION = 'mcp.server.session.duration';
-const SESSIONS_ACTIVE = 'gremlin.mcp.sessions.active';
 const REQUESTS_REJECTED = 'gremlin.mcp.requests.rejected';
 
 // The MCP semantic conventions' advice for both duration histograms.
 const DURATION_BUCKETS_S = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 30, 60, 120, 300];
-// Sessions idle out after 30 minutes, so most outlive the advised 300s top bucket.
-const SESSION_DURATION_BUCKETS_S = [...DURATION_BUCKETS_S, 600, 1800, 3600, 7200];
 // The HTTP semantic conventions' advice, extended past 10s: calls to Gremlin have no timeout, so a
 // slow one would otherwise be indistinguishable from a hung one.
 const HTTP_CLIENT_DURATION_BUCKETS_S = [
@@ -56,20 +53,21 @@ const OTHER = '_OTHER';
 
 const ATTR_REJECTION_REASON = 'gremlin.mcp.rejection.reason';
 const ATTR_SOURCE_TRUSTED = 'gremlin.mcp.source.trusted';
-const ATTR_SESSION_END_REASON = 'gremlin.mcp.session.end_reason';
 const ERROR_TYPE_CANCELLED = 'cancelled';
 const ERROR_TYPE_SESSION_CLOSED = 'session_closed';
 const ERROR_TYPE_TRANSPORT_ERROR = 'transport_error';
 
-const METHOD_INITIALIZE = 'initialize';
 const METHOD_TOOLS_CALL = 'tools/call';
 const NOTIFICATION_CANCELLED = 'notifications/cancelled';
 
-// Where protocol 2026-07-28 clients identify themselves on every request; 2025 clients send
-// `clientInfo` once, in `initialize`.
+// Where a client identifies itself, on every request.
 const CLIENT_INFO_META_KEY = 'io.modelcontextprotocol/clientInfo';
 // Client names are self-reported and not allowlisted, so each value is capped instead.
 const MAX_CLIENT_NAME_LENGTH = 64;
+
+// The protocol revisions a request may name; any other is labelled `_OTHER`, since the value comes
+// from the client before the SDK has checked it.
+const PROTOCOL_VERSIONS: ReadonlySet<string> = new Set([...SUPPORTED_PROTOCOL_VERSIONS, '2026-07-28']);
 
 // Every request method a client may send; anything else is labelled `_OTHER` however the request
 // ends. Fixed here, as SDK v1's schema listed them, so an SDK upgrade cannot change the label values
@@ -101,20 +99,14 @@ const TRANSPORT_ATTRIBUTES = {
   stdio: { [ATTR_NETWORK_TRANSPORT]: NETWORK_TRANSPORT_VALUE_PIPE },
 } satisfies Record<string, Attributes>;
 
-/** Why a request to `/mcp` was refused before reaching an MCP session. */
+/** Why a request to `/mcp` was refused before reaching an MCP server. */
 export type RejectionReason =
   | 'origin_rejected'
   | 'no_token'
   | 'invalid_token'
   | 'forbidden'
   | 'throttled_validation'
-  | 'auth_unavailable'
-  | 'session_not_found'
-  | 'subject_mismatch'
-  | 'throttled_session'
-  | 'at_capacity';
-
-export type SessionEndReason = 'closed' | 'reaped' | 'shutdown';
+  | 'auth_unavailable';
 
 export type McpMetrics = ReturnType<typeof createMcpMetrics>;
 
@@ -131,11 +123,6 @@ export function createMcpMetrics(transport: keyof typeof TRANSPORT_ATTRIBUTES) {
     unit: 's',
     advice: { explicitBucketBoundaries: DURATION_BUCKETS_S },
   });
-  const sessionDuration = meter.createHistogram(SESSION_DURATION, {
-    unit: 's',
-    advice: { explicitBucketBoundaries: SESSION_DURATION_BUCKETS_S },
-  });
-  const sessionsActive = meter.createUpDownCounter(SESSIONS_ACTIVE, { unit: '{session}' });
   const requestsRejected = meter.createCounter(REQUESTS_REJECTED, { unit: '{request}' });
 
   const mcpMetrics = {
@@ -143,26 +130,13 @@ export function createMcpMetrics(transport: keyof typeof TRANSPORT_ATTRIBUTES) {
       requestsRejected.add(1, { [ATTR_REJECTION_REASON]: reason, [ATTR_SOURCE_TRUSTED]: trusted });
     },
 
-    sessionStarted(): void {
-      sessionsActive.add(1);
-    },
-
-    /** @param startedAt when the session started, from `performance.now()` */
-    sessionEnded(startedAt: number, reason: SessionEndReason): void {
-      sessionsActive.add(-1);
-      sessionDuration.record((performance.now() - startedAt) / MS_PER_SECOND, {
-        ...transportAttributes,
-        [ATTR_SESSION_END_REASON]: reason,
-      });
-    },
-
     /**
-     * Records `mcp.server.operation.duration` for every request the transport receives, from
-     * arrival until its response is sent, or until it is cancelled or its session closes.
+     * Records `mcp.server.operation.duration` for every request the stdio transport receives, from
+     * arrival until its response is sent, or until it is cancelled or the connection closes.
      *
      * <p>Measured at the transport rather than in the tool handlers, because the SDK answers an
      * unknown tool or invalid arguments with a JSON-RPC error before any handler runs. Call after
-     * `server.connect(transport)`, which installs the handlers wrapped here.
+     * `serveStdio`, which installs the handlers wrapped here.
      *
      * @param isKnownTool whether a client-supplied tool name is registered; others become `_OTHER`
      */
@@ -171,12 +145,11 @@ export function createMcpMetrics(transport: keyof typeof TRANSPORT_ATTRIBUTES) {
 
       const receive = transport.onmessage;
       transport.onmessage = (message, extra) => {
-        operations.received(message, extra?.request?.signal);
+        operations.received(message);
         receive?.(message, extra);
       };
 
-      // Finished once the send settles: a client that has gone never received the response. The
-      // HTTP transport reports that by aborting the request's signal rather than by failing the send.
+      // Finished once the send settles: a client that has gone never received the response.
       const send = transport.send.bind(transport);
       transport.send = async (message, options) => {
         try {
@@ -188,10 +161,10 @@ export function createMcpMetrics(transport: keyof typeof TRANSPORT_ATTRIBUTES) {
         operations.sent(message);
       };
 
-      // Closing a session abandons whatever it was still serving, which then never gets a response.
+      // Closing the connection abandons whatever it was still serving, which then never gets a response.
       const close = transport.onclose;
       transport.onclose = () => {
-        operations.abandonAll();
+        operations.abandon('session_closed');
         close?.();
       };
     },
@@ -202,19 +175,15 @@ export function createMcpMetrics(transport: keyof typeof TRANSPORT_ATTRIBUTES) {
      */
     operations(isKnownTool: (name: string) => boolean) {
       const pending = new Map<RequestId, PendingOperation>();
-      // Set by a 2025-era `initialize`; a 2026-07-28 request names its revision itself.
-      let negotiatedVersion: string | undefined;
-      let sessionClient: string | undefined;
 
       function finish(id: RequestId, outcome: Attributes): void {
         const request = pending.get(id);
         if (!request) return;
         pending.delete(id);
-        const protocolVersion = request.protocolVersion ?? negotiatedVersion;
         operationDuration.record((performance.now() - request.startedAt) / MS_PER_SECOND, {
           ...transportAttributes,
           [ATTR_MCP_METHOD_NAME]: request.method,
-          ...(protocolVersion && { [ATTR_MCP_PROTOCOL_VERSION]: protocolVersion }),
+          ...(request.protocolVersion && { [ATTR_MCP_PROTOCOL_VERSION]: request.protocolVersion }),
           ...(request.client && { [ATTR_USER_AGENT_NAME]: request.client }),
           ...(request.tool !== undefined && {
             [ATTR_GEN_AI_TOOL_NAME]: request.tool,
@@ -228,9 +197,6 @@ export function createMcpMetrics(transport: keyof typeof TRANSPORT_ATTRIBUTES) {
       function responseTo(message: JSONRPCMessage): { id: RequestId; outcome: Attributes } | undefined {
         if (isJSONRPCResultResponse(message)) {
           const { result } = message;
-          if (pending.get(message.id)?.method === METHOD_INITIALIZE && typeof result.protocolVersion === 'string') {
-            negotiatedVersion = result.protocolVersion;
-          }
           return {
             id: message.id,
             outcome: result.isError === true ? { [ATTR_ERROR_TYPE]: ERROR_TYPE_TOOL_ERROR } : {},
@@ -255,22 +221,18 @@ export function createMcpMetrics(transport: keyof typeof TRANSPORT_ATTRIBUTES) {
       }
 
       return {
-        /** @param signal aborted when the client goes away before the response is written */
-        received(message: JSONRPCMessage, signal?: AbortSignal): void {
+        received(message: JSONRPCMessage): void {
           if (isJSONRPCRequest(message)) {
             const name = message.params?.name;
-            const isInitialize = message.method === METHOD_INITIALIZE;
-            const client = clientNameOf(
-              message.params?._meta?.[CLIENT_INFO_META_KEY] ?? (isInitialize ? message.params?.clientInfo : undefined),
-            );
-            if (isInitialize && client) sessionClient = client;
-            const version = (message.params?._meta as Record<string, unknown> | undefined)?.[PROTOCOL_VERSION_META_KEY];
+            const meta = message.params?._meta as Record<string, unknown> | undefined;
+            const version = meta?.[PROTOCOL_VERSION_META_KEY];
             pending.set(message.id, {
               startedAt: performance.now(),
-              signal,
               method: CLIENT_REQUEST_METHODS.has(message.method) ? message.method : OTHER,
-              client: client ?? sessionClient,
-              ...(typeof version === 'string' && { protocolVersion: version }),
+              client: clientNameOf(meta?.[CLIENT_INFO_META_KEY]),
+              ...(typeof version === 'string' && {
+                protocolVersion: PROTOCOL_VERSIONS.has(version) ? version : OTHER,
+              }),
               ...(message.method === METHOD_TOOLS_CALL && {
                 tool: typeof name === 'string' && isKnownTool(name) ? name : OTHER,
                 unknownTool: typeof name === 'string' && !isKnownTool(name),
@@ -288,9 +250,7 @@ export function createMcpMetrics(transport: keyof typeof TRANSPORT_ATTRIBUTES) {
         /** A message was sent; if it answers a request, that request is finished. */
         sent(message: JSONRPCMessage): void {
           const response = responseTo(message);
-          if (!response) return;
-          const undelivered = pending.get(response.id)?.signal?.aborted;
-          finish(response.id, undelivered ? { [ATTR_ERROR_TYPE]: ERROR_TYPE_TRANSPORT_ERROR } : response.outcome);
+          if (response) finish(response.id, response.outcome);
         },
 
         /** Sending a message failed, so the request it answers never got its response. */
@@ -299,10 +259,13 @@ export function createMcpMetrics(transport: keyof typeof TRANSPORT_ATTRIBUTES) {
           if (response) finish(response.id, { [ATTR_ERROR_TYPE]: ERROR_TYPE_TRANSPORT_ERROR });
         },
 
-        /** Every request still waiting is finished as `session_closed`. */
-        abandonAll(): void {
+        /**
+         * Every request still waiting gets no response: `transport_error` when its client went
+         * away, `session_closed` when the connection or handler serving it closed first.
+         */
+        abandon(reason: typeof ERROR_TYPE_TRANSPORT_ERROR | typeof ERROR_TYPE_SESSION_CLOSED): void {
           for (const id of [...pending.keys()]) {
-            finish(id, { [ATTR_ERROR_TYPE]: ERROR_TYPE_SESSION_CLOSED });
+            finish(id, { [ATTR_ERROR_TYPE]: reason });
           }
         },
       };
@@ -318,7 +281,6 @@ interface PendingOperation {
   protocolVersion?: string;
   tool?: string;
   unknownTool?: boolean;
-  signal?: AbortSignal;
 }
 
 /** The name from a client's self-reported `clientInfo`, cut to {@link MAX_CLIENT_NAME_LENGTH}. */
