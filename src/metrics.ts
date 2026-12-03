@@ -48,6 +48,7 @@ const ATTR_GEN_AI_TOOL_NAME = 'gen_ai.tool.name';
 const ATTR_GEN_AI_OPERATION_NAME = 'gen_ai.operation.name';
 const ATTR_RPC_RESPONSE_STATUS_CODE = 'rpc.response.status_code';
 const ATTR_URL_TEMPLATE = 'url.template';
+const ATTR_USER_AGENT_NAME = 'user_agent.name';
 const GEN_AI_OPERATION_EXECUTE_TOOL = 'execute_tool';
 const ERROR_TYPE_TOOL_ERROR = 'tool_error';
 const OTHER = '_OTHER';
@@ -62,6 +63,12 @@ const ERROR_TYPE_TRANSPORT_ERROR = 'transport_error';
 const METHOD_INITIALIZE = 'initialize';
 const METHOD_TOOLS_CALL = 'tools/call';
 const NOTIFICATION_CANCELLED = 'notifications/cancelled';
+
+// Where protocol 2026-07-28 clients identify themselves on every request; 2025 clients send
+// `clientInfo` once, in `initialize`.
+const CLIENT_INFO_META_KEY = 'io.modelcontextprotocol/clientInfo';
+// Client names are self-reported and not allowlisted, so each value is capped instead.
+const MAX_CLIENT_NAME_LENGTH = 64;
 
 // Every request method a client may send; anything else is labelled `_OTHER` however the request
 // ends. Fixed here, as SDK v1's schema listed them, so an SDK upgrade cannot change the label values
@@ -161,9 +168,17 @@ export function createMcpMetrics(transport: keyof typeof TRANSPORT_ATTRIBUTES) {
     observeOperations(transport: Transport, isKnownTool: (name: string) => boolean): void {
       const pending = new Map<
         RequestId,
-        { startedAt: number; method: string; tool?: string; unknownTool?: boolean; signal?: AbortSignal }
+        {
+          startedAt: number;
+          method: string;
+          client?: string;
+          tool?: string;
+          unknownTool?: boolean;
+          signal?: AbortSignal;
+        }
       >();
       let protocolVersion: string | undefined;
+      let sessionClient: string | undefined;
 
       function finish(id: RequestId, outcome: Attributes): void {
         const request = pending.get(id);
@@ -173,6 +188,7 @@ export function createMcpMetrics(transport: keyof typeof TRANSPORT_ATTRIBUTES) {
           ...transportAttributes,
           [ATTR_MCP_METHOD_NAME]: request.method,
           ...(protocolVersion && { [ATTR_MCP_PROTOCOL_VERSION]: protocolVersion }),
+          ...(request.client && { [ATTR_USER_AGENT_NAME]: request.client }),
           ...(request.tool !== undefined && {
             [ATTR_GEN_AI_TOOL_NAME]: request.tool,
             [ATTR_GEN_AI_OPERATION_NAME]: GEN_AI_OPERATION_EXECUTE_TOOL,
@@ -185,10 +201,16 @@ export function createMcpMetrics(transport: keyof typeof TRANSPORT_ATTRIBUTES) {
       transport.onmessage = (message, extra) => {
         if (isJSONRPCRequest(message)) {
           const name = message.params?.name;
+          const isInitialize = message.method === METHOD_INITIALIZE;
+          const client = clientNameOf(
+            message.params?._meta?.[CLIENT_INFO_META_KEY] ?? (isInitialize ? message.params?.clientInfo : undefined),
+          );
+          if (isInitialize && client) sessionClient = client;
           pending.set(message.id, {
             startedAt: performance.now(),
             signal: extra?.request?.signal,
             method: CLIENT_REQUEST_METHODS.has(message.method) ? message.method : OTHER,
+            client: client ?? sessionClient,
             ...(message.method === METHOD_TOOLS_CALL && {
               tool: typeof name === 'string' && isKnownTool(name) ? name : OTHER,
               unknownTool: typeof name === 'string' && !isKnownTool(name),
@@ -261,6 +283,13 @@ export function createMcpMetrics(transport: keyof typeof TRANSPORT_ATTRIBUTES) {
       };
     },
   };
+}
+
+/** The name from a client's self-reported `clientInfo`, cut to {@link MAX_CLIENT_NAME_LENGTH}. */
+function clientNameOf(clientInfo: unknown): string | undefined {
+  if (typeof clientInfo !== 'object' || clientInfo === null) return undefined;
+  const { name } = clientInfo as { name?: unknown };
+  return typeof name === 'string' && name !== '' ? name.slice(0, MAX_CLIENT_NAME_LENGTH) : undefined;
 }
 
 /** `fetch`, plus the path's low-cardinality template when the caller has one. */

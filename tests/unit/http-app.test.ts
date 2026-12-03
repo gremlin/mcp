@@ -642,6 +642,7 @@ describe('MCP HTTP app', () => {
       'rpc.response.status_code',
       'network.transport',
       'network.protocol.name',
+      'user_agent.name',
       'gremlin.mcp.rejection.reason',
       'gremlin.mcp.source.trusted',
       'gremlin.mcp.session.end_reason',

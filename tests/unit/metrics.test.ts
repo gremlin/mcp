@@ -93,6 +93,45 @@ describe('observeOperations', () => {
     ]);
   });
 
+  it('labels every request in a 2025 session with the client name from initialize', async () => {
+    mcp.request(1, 'initialize', { clientInfo: { name: 'claude-code', version: '2.1.0' } });
+    await mcp.result(1, { protocolVersion: '2025-06-18' });
+    mcp.request(2, 'tools/list');
+    await mcp.result(2, { tools: [] });
+
+    expect(await operations()).toEqual([
+      expect.objectContaining({ 'mcp.method.name': 'initialize', 'user_agent.name': 'claude-code' }),
+      expect.objectContaining({ 'mcp.method.name': 'tools/list', 'user_agent.name': 'claude-code' }),
+    ]);
+  });
+
+  it('labels a 2026-07-28 request with the client name from its _meta', async () => {
+    mcp.request(1, 'tools/list', {
+      _meta: { 'io.modelcontextprotocol/clientInfo': { name: 'cursor', version: '1.0.0' } },
+    });
+    await mcp.result(1, { tools: [] });
+
+    expect(await operations()).toEqual([expect.objectContaining({ 'user_agent.name': 'cursor' })]);
+  });
+
+  it('leaves the client name off when the client sends none', async () => {
+    mcp.request(1, 'initialize', { clientInfo: { version: '1.0.0' } });
+    await mcp.result(1, { protocolVersion: '2025-06-18' });
+    mcp.request(2, 'tools/list', { _meta: { 'io.modelcontextprotocol/clientInfo': 'not-an-object' } });
+    await mcp.result(2, { tools: [] });
+
+    for (const attributes of await operations()) {
+      expect(attributes).not.toHaveProperty('user_agent.name');
+    }
+  });
+
+  it('cuts a long client name to 64 characters', async () => {
+    mcp.request(1, 'initialize', { clientInfo: { name: 'x'.repeat(100), version: '1.0.0' } });
+    await mcp.result(1, { protocolVersion: '2025-06-18' });
+
+    expect(await operations()).toEqual([expect.objectContaining({ 'user_agent.name': 'x'.repeat(64) })]);
+  });
+
   it('marks a tool result with isError as tool_error', async () => {
     mcp.request(1, 'tools/call', { name: KNOWN_TOOL });
     await mcp.result(1, { content: [], isError: true });
