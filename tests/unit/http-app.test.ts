@@ -637,6 +637,53 @@ describe('MCP HTTP app', () => {
       // Still remembered, it would be exempt and get 200; forgotten, it is counted like any other.
       expect(status).toBe(429);
     });
+
+    it('stops treating a credential as known once it re-validates as invalid', async () => {
+      let revoked = false;
+      const validate = vi.fn<CredentialValidator>(async (accessToken) =>
+        revoked && accessToken === TOKEN_A ? { status: 'invalid' } : ok(`subject-for-${accessToken}`),
+      );
+      harness = await startApp(undefined, validate, { GREMLIN_MCP_MAX_VALIDATIONS_PER_MINUTE: '1' });
+      expect((await fromSource(harness.origin, '203.0.113.82', TOKEN_A)).status).toBe(200);
+
+      revoked = true;
+      vi.setSystemTime(Date.now() + 61 * 1000);
+      expect((await fromSource(harness.origin, '203.0.113.82', TOKEN_A)).status).toBe(401);
+      vi.setSystemTime(Date.now() + 61 * 1000);
+      harness.app.reapCaches();
+      expect((await fromSource(harness.origin, '203.0.113.82', TOKEN_B)).status).toBe(200);
+      const status = (await fromSource(harness.origin, '203.0.113.82', TOKEN_A)).status;
+      vi.useRealTimers();
+
+      // Still known, it would be exempt and checked upstream again; revoked, it is counted.
+      expect(status).toBe(429);
+      expect(validate).toHaveBeenCalledTimes(3);
+    });
+
+    it('stops treating a credential as known once its exchange is refused', async () => {
+      harness = await startApp(
+        credentialReportingServer,
+        async (accessToken) => ({
+          status: 'ok',
+          credential: delegatedCredential(accessToken, async () => {
+            throw new GremlinApiError('Token exchange failed', { isInputError: false, statusCode: 401, noRetry: true });
+          }),
+        }),
+        { GREMLIN_MCP_MAX_VALIDATIONS_PER_MINUTE: '1' },
+      );
+      const call = (token: string) =>
+        mcpRequest(harness!.origin, { token, body: callTool(2, 'whoami'), headers: { 'X-Forwarded-For': '203.0.113.81' } });
+      expect((await call(TOKEN_A)).status).toBe(200);
+
+      vi.setSystemTime(Date.now() + 61 * 1000);
+      harness.app.reapCaches();
+      expect((await fromSource(harness.origin, '203.0.113.81', TOKEN_B)).status).toBe(200);
+      const status = (await fromSource(harness.origin, '203.0.113.81', TOKEN_A)).status;
+      vi.useRealTimers();
+
+      // Still known, it would be exempt and validate again; refused, it is counted like any other.
+      expect(status).toBe(429);
+    });
   });
 
   describe('metrics', () => {

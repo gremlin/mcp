@@ -277,6 +277,9 @@ export function createMcpHttpApp(
    * <p>Per-instance for the same reason the rate counters are.
    */
   const validated = new Map<string, { outcome: ValidationOutcome; at: number }>();
+  // When each credential last validated. Kept apart from `validated` so the hour it is remembered
+  // for holds a timestamp, not the credential and the client's token inside it.
+  const knownSince = new Map<string, number>();
   // One validation per credential at a time: parallel first requests share it, so they cost one
   // slot of their source's limit and one exchange rather than one each.
   const validating = new Map<string, Promise<ValidationOutcome>>();
@@ -349,7 +352,7 @@ export function createMcpHttpApp(
     // Only an unknown credential is counted, and before the call, so a source over its bound costs
     // the authorization server nothing. Re-checking a credential that validated before is a user
     // still working, not a flood: counting it would throttle every user behind one busy address.
-    const known = cached?.outcome.status === 'ok';
+    const known = knownSince.has(fingerprint);
     if (!known && validationLimiter.exceeded(source, Date.now())) {
       return { status: 'throttled' };
     }
@@ -361,13 +364,15 @@ export function createMcpHttpApp(
         // hammer an authorization server that is already failing them: count this one, and drop
         // what made it known so the next re-check is counted before it is made.
         validationLimiter.exceeded(source, Date.now());
-        validated.delete(fingerprint);
+        knownSince.delete(fingerprint);
       }
       // `unavailable` says nothing about the token, so caching it would extend an
       // authorization-server blip into a longer outage of our own.
       if (outcome.status !== 'unavailable') {
         validated.set(fingerprint, { outcome, at: Date.now() });
       }
+      if (outcome.status === 'ok') knownSince.set(fingerprint, Date.now());
+      else knownSince.delete(fingerprint);
       return outcome;
     })();
     validating.set(fingerprint, validation);
@@ -384,8 +389,10 @@ export function createMcpHttpApp(
     // is the very traffic this cache exists to absorb.
     const now = Date.now();
     for (const [fingerprint, entry] of validated) {
-      const kept = entry.outcome.status === 'ok' ? KNOWN_CREDENTIAL_TTL_MS : VALIDATION_TTL_MS;
-      if (now - entry.at > kept) validated.delete(fingerprint);
+      if (now - entry.at > VALIDATION_TTL_MS) validated.delete(fingerprint);
+    }
+    for (const [fingerprint, at] of knownSince) {
+      if (now - at > KNOWN_CREDENTIAL_TTL_MS) knownSince.delete(fingerprint);
     }
   }
 
@@ -471,9 +478,10 @@ export function createMcpHttpApp(
       clientId: '',
       scopes: [],
       extra: {
-        [CREDENTIAL_KEY]: refusedAsInvalid(outcome.credential, () =>
-          validated.set(fingerprint, { outcome: { status: 'invalid' }, at: Date.now() }),
-        ),
+        [CREDENTIAL_KEY]: refusedAsInvalid(outcome.credential, () => {
+          validated.set(fingerprint, { outcome: { status: 'invalid' }, at: Date.now() });
+          knownSince.delete(fingerprint);
+        }),
       },
     };
     await serveMcp(req, res);
