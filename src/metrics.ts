@@ -16,6 +16,7 @@ import {
   isJSONRPCNotification,
   isJSONRPCRequest,
   isJSONRPCResultResponse,
+  PROTOCOL_VERSION_META_KEY,
   type JSONRPCMessage,
   type RequestId,
   type Transport,
@@ -201,6 +202,7 @@ export function createMcpMetrics(transport: keyof typeof TRANSPORT_ATTRIBUTES) {
      */
     operations(isKnownTool: (name: string) => boolean) {
       const pending = new Map<RequestId, PendingOperation>();
+      // Set by a 2025-era `initialize`; a 2026-07-28 request names its revision itself.
       let negotiatedVersion: string | undefined;
       let sessionClient: string | undefined;
 
@@ -208,7 +210,7 @@ export function createMcpMetrics(transport: keyof typeof TRANSPORT_ATTRIBUTES) {
         const request = pending.get(id);
         if (!request) return;
         pending.delete(id);
-        const protocolVersion = negotiatedVersion;
+        const protocolVersion = request.protocolVersion ?? negotiatedVersion;
         operationDuration.record((performance.now() - request.startedAt) / MS_PER_SECOND, {
           ...transportAttributes,
           [ATTR_MCP_METHOD_NAME]: request.method,
@@ -262,11 +264,13 @@ export function createMcpMetrics(transport: keyof typeof TRANSPORT_ATTRIBUTES) {
               message.params?._meta?.[CLIENT_INFO_META_KEY] ?? (isInitialize ? message.params?.clientInfo : undefined),
             );
             if (isInitialize && client) sessionClient = client;
+            const version = (message.params?._meta as Record<string, unknown> | undefined)?.[PROTOCOL_VERSION_META_KEY];
             pending.set(message.id, {
               startedAt: performance.now(),
               signal,
               method: CLIENT_REQUEST_METHODS.has(message.method) ? message.method : OTHER,
               client: client ?? sessionClient,
+              ...(typeof version === 'string' && { protocolVersion: version }),
               ...(message.method === METHOD_TOOLS_CALL && {
                 tool: typeof name === 'string' && isKnownTool(name) ? name : OTHER,
                 unknownTool: typeof name === 'string' && !isKnownTool(name),
@@ -311,6 +315,7 @@ interface PendingOperation {
   startedAt: number;
   method: string;
   client?: string;
+  protocolVersion?: string;
   tool?: string;
   unknownTool?: boolean;
   signal?: AbortSignal;

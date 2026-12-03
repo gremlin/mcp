@@ -251,6 +251,18 @@ describe('observeOperations', () => {
     expect(await operations()).toEqual([expect.not.objectContaining({ 'error.type': expect.anything() })]);
   });
 
+  it('labels a 2026-07-28 request with the revision its envelope names', async () => {
+    mcp.request(1, 'tools/call', {
+      name: KNOWN_TOOL,
+      _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' },
+    });
+    await mcp.result(1, { content: [] });
+
+    expect(await operations()).toEqual([
+      expect.objectContaining({ 'mcp.protocol.version': '2026-07-28', 'gen_ai.tool.name': KNOWN_TOOL }),
+    ]);
+  });
+
   it('records a response the transport failed to send as transport_error, and still fails the send', async () => {
     const failure = new Error('client went away');
     mcp.state.deliver = async () => {
