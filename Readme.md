@@ -183,7 +183,7 @@ is keyed on URL alone, so a shared instance would answer one user's request with
 teams, services and reports for the full cache TTL, and every response would look valid. Each
 request is served with the token it presented, so a refreshed token takes effect at once.
 
-Validation outcomes are cached for a minute; a token revoked at the authorization server stops working when the token exchanged for it expires, within the hour. `GREMLIN_MCP_MAX_VALIDATIONS_PER_MINUTE` (default 60) caps how many unknown
+Validation outcomes are cached for a minute; a token revoked at the authorization server stops working when the token exchanged for it expires, which the authorization server allows at most five minutes. `GREMLIN_MCP_MAX_VALIDATIONS_PER_MINUTE` (default 60) caps how many unknown
 credentials one source can have validated. Each is a token exchange at the authorization server,
 and every exchange leaves this server under the same client identity, so without it one caller
 sending distinct junk tokens could spend the budget all users' exchanges share there. The bounds

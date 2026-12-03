@@ -37,7 +37,7 @@ const RATE_WINDOW_MS = 60 * 1000;
  *
  * <p>Not an authorization cache: every tool call is still authorized by the API on its own merits.
  * Checking again re-exchanges only once the exchanged token has expired, so a token revoked at the
- * authorization server stops being accepted when its exchanged token does, within the hour.
+ * authorization server stops being accepted when its exchanged token does, within five minutes.
  */
 const VALIDATION_TTL_MS = 60 * 1000;
 
