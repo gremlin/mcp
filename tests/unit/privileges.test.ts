@@ -187,6 +187,56 @@ describe('API tool handlers — privilege elicitation', () => {
     expect(mockApi.execute).not.toHaveBeenCalled();
   });
 
+  it('does NOT call the API when the answer is a truthy non-boolean (confirmed: "false")', async () => {
+    const mockServer = makeMockServer({ action: 'accept', content: { confirmed: 'false' } });
+    const mockApi = makeMockApi();
+    const tool = createCreateGremlinApiTool(mockApi as never);
+
+    await expect(
+      callTool(tool, mockServer, {
+        path: '/failure-flags/experiments/{id}/run',
+        pathParams: { id: 'exp-123' },
+      }),
+    ).rejects.toThrow('Execution cancelled');
+
+    expect(mockApi.execute).not.toHaveBeenCalled();
+  });
+
+  it('holds a decline even when the retry finds the write harmless', async () => {
+    // Asked because the spec could not be loaded; by the retry it has loaded and says no impact.
+    vi.mocked(specLoader.getSpec).mockRejectedValueOnce(new Error('spec down'));
+    const mockServer = makeMockServer({ action: 'decline' });
+    const mockApi = makeMockApi();
+    const tool = createCreateGremlinApiTool(mockApi as never);
+
+    await expect(callTool(tool, mockServer, { path: '/failure-flags/experiments' })).rejects.toThrow(
+      'Execution cancelled',
+    );
+
+    expect(mockServer.asked).toHaveBeenCalledOnce();
+    expect(mockApi.execute).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['URL elicitation only', { url: {} }, false],
+    ['form elicitation', { form: {} }, true],
+    ['both modes', { form: {}, url: {} }, true],
+  ])('with %s, asks only if the client can answer a form', async (_name, elicitation, asks) => {
+    const mockApi = makeMockApi();
+    const tool = createCreateGremlinApiTool(mockApi as never);
+    const args = { path: '/failure-flags/experiments/{id}/run', pathParams: { id: 'exp-123' } };
+    const ctx = { mcpReq: { envelope: { 'io.modelcontextprotocol/clientCapabilities': { elicitation } } } };
+
+    const result = tool.handler(args as never, ctx);
+
+    if (asks) {
+      expect(isInputRequiredResult(await result)).toBe(true);
+    } else {
+      await expect(result).rejects.toThrow('Pass confirmExecution: true');
+    }
+    expect(mockApi.execute).not.toHaveBeenCalled();
+  });
+
   it('skips elicitation entirely for endpoints without _RUN privileges', async () => {
     const mockServer = makeMockServer({ action: 'accept', content: { confirmed: true } });
     const mockApi = makeMockApi();

@@ -185,6 +185,16 @@ function confirmationRequest(reason: string, endpoint: string) {
   };
 }
 
+/**
+ * Whether the client can answer a form question, by the SDK's rule: `elicitation.form`, or a bare
+ * `elicitation: {}`, which predates modes. A client that names only `url` cannot.
+ */
+function asksForms(capabilities: unknown): boolean {
+  const elicitation = (capabilities as { elicitation?: { form?: unknown; url?: unknown } } | undefined)?.elicitation;
+  if (typeof elicitation !== 'object' || elicitation === null) return false;
+  return elicitation.form !== undefined || elicitation.url === undefined;
+}
+
 function cancelled(action: string): GremlinApiError {
   // A deliberate decline, not a bad argument: retrying with different arguments won't change the
   // human's decision.
@@ -285,7 +295,7 @@ function callGremlinApi(
     }
 
     const reason = getConfirmationReason(assessment);
-    if (reason && !confirmExecution) {
+    if (!confirmExecution) {
       // Names exactly what is being confirmed, so an answer only counts for the request it was given
       // for: not one sent unasked, and not a retry whose endpoint, query or body has changed.
       // Unsigned, since a client could as well answer yes itself; what it guards is the binding.
@@ -296,9 +306,15 @@ function callGremlinApi(
         ctx?.mcpReq?.requestState?.() === confirming
           ? inputResponse(ctx.mcpReq.inputResponses, CONFIRMATION_KEY)
           : ({ kind: 'missing' } as const);
-      if (answer.kind === 'missing') {
-        const capabilities = ctx?.mcpReq?.envelope?.[CLIENT_CAPABILITIES_META_KEY] as { elicitation?: unknown } | undefined;
-        if (!capabilities?.elicitation) {
+      if (answer.kind !== 'missing') {
+        // Checked whatever this call's impact check says: the spec may have loaded since the
+        // question was asked, and a decline must still hold. The SDK does not check the answer
+        // against the question's schema, so only a literal true is a yes.
+        if (answer.kind !== 'elicit' || answer.action !== 'accept' || answer.content?.['confirmed'] !== true) {
+          throw cancelled(answer.kind === 'elicit' ? answer.action : answer.kind);
+        }
+      } else if (reason) {
+        if (!asksForms(ctx?.mcpReq?.envelope?.[CLIENT_CAPABILITIES_META_KEY])) {
           // Fixable by the caller: pass confirmExecution: true instead of relying on elicitation.
           throw new GremlinApiError(
             `Cannot confirm execution of ${endpoint}: the MCP client does not support ` +
@@ -313,9 +329,6 @@ function callGremlinApi(
           },
           requestState: confirming,
         });
-      }
-      if (answer.kind !== 'elicit' || answer.action !== 'accept' || !answer.content?.['confirmed']) {
-        throw cancelled(answer.kind === 'elicit' ? answer.action : answer.kind);
       }
     }
 
