@@ -511,6 +511,61 @@ describe('MCP HTTP app', () => {
       expect(statuses).toEqual([200, 200, 200, 200, 429]);
     });
 
+    it('shares one validation among parallel first requests with the same credential', async () => {
+      let validations = 0;
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      harness = await startApp(
+        undefined,
+        async () => {
+          validations++;
+          await gate;
+          return ok('user-a');
+        },
+        { GREMLIN_MCP_MAX_VALIDATIONS_PER_MINUTE: '2' },
+      );
+
+      const requests = Array.from({ length: 5 }, () => fromSource(harness!.origin, '203.0.113.62', TOKEN_A));
+      await vi.waitFor(() => expect(validations).toBe(1));
+      release();
+      const statuses = (await Promise.all(requests)).map((response) => response.status);
+
+      expect(statuses).toEqual([200, 200, 200, 200, 200]);
+      expect(validations).toBe(1);
+      // The four that waited took no slot, so the source still has its second.
+      expect((await fromSource(harness.origin, '203.0.113.62', TOKEN_B)).status).toBe(200);
+    });
+
+    it('counts re-checks of a known credential again once the authorization server fails it', async () => {
+      // Otherwise every retry during an outage would skip the limit and go upstream, for as long
+      // as the credential stayed known.
+      let available = true;
+      let validations = 0;
+      harness = await startApp(
+        undefined,
+        async () => {
+          validations++;
+          return available ? ok('user-a') : { status: 'unavailable' };
+        },
+        { GREMLIN_MCP_MAX_VALIDATIONS_PER_MINUTE: '2' },
+      );
+
+      expect((await fromSource(harness.origin, '203.0.113.63', TOKEN_A)).status).toBe(200);
+      vi.setSystemTime(Date.now() + 61 * 1000);
+      harness.app.reapCaches();
+      available = false;
+      const statuses = [];
+      for (let i = 0; i < 4; i++) {
+        statuses.push((await fromSource(harness.origin, '203.0.113.63', TOKEN_A)).status);
+      }
+      vi.useRealTimers();
+
+      // The first validation has left the minute's window: the failed re-check is counted after it
+      // is made, the next before, and that fills the source's two.
+      expect(statuses).toEqual([503, 503, 429, 429]);
+      expect(validations).toBe(3);
+    });
+
     it('gives a configured trusted source a larger allowance', async () => {
       // An LLM vendor's users all arrive from a few addresses; the ordinary bound would make them
       // throttle each other. A trusted range gets its own raised bound instead.

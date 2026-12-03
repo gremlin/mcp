@@ -259,6 +259,9 @@ export function createMcpHttpApp(
    * <p>Per-instance for the same reason the rate counters are.
    */
   const validated = new Map<string, { outcome: ValidationOutcome; at: number }>();
+  // One validation per credential at a time: parallel first requests share it, so they cost one
+  // slot of their source's limit and one exchange rather than one each.
+  const validating = new Map<string, Promise<ValidationOutcome>>();
 
   const { trustedSources } = config;
   const validationLimiter = new SourceRateLimiter(
@@ -323,6 +326,8 @@ export function createMcpHttpApp(
     if (cached && Date.now() - cached.at < VALIDATION_TTL_MS) {
       return cached.outcome;
     }
+    const inFlight = validating.get(fingerprint);
+    if (inFlight) return inFlight;
     // Only an unknown credential is counted, and before the call, so a source over its bound costs
     // the authorization server nothing. Re-checking a credential that validated before is a user
     // still working, not a flood: counting it would throttle every user behind one busy address.
@@ -331,16 +336,28 @@ export function createMcpHttpApp(
       return { status: 'throttled' };
     }
 
-    const outcome = await validateCredential(accessToken);
-    // A known credential is exempt so that its user keeps working, not so that its re-checks can
-    // hammer an authorization server that is already failing them.
-    if (known && outcome.status === 'unavailable') validationLimiter.exceeded(source, Date.now());
-    // `unavailable` says nothing about the token, so caching it would extend an
-    // authorization-server blip into a longer outage of our own.
-    if (outcome.status !== 'unavailable') {
-      validated.set(fingerprint, { outcome, at: Date.now() });
+    const validation = (async () => {
+      const outcome = await validateCredential(accessToken);
+      if (known && outcome.status === 'unavailable') {
+        // A known credential is exempt so that its user keeps working, not so that its re-checks can
+        // hammer an authorization server that is already failing them: count this one, and drop
+        // what made it known so the next re-check is counted before it is made.
+        validationLimiter.exceeded(source, Date.now());
+        validated.delete(fingerprint);
+      }
+      // `unavailable` says nothing about the token, so caching it would extend an
+      // authorization-server blip into a longer outage of our own.
+      if (outcome.status !== 'unavailable') {
+        validated.set(fingerprint, { outcome, at: Date.now() });
+      }
+      return outcome;
+    })();
+    validating.set(fingerprint, validation);
+    try {
+      return await validation;
+    } finally {
+      validating.delete(fingerprint);
     }
-    return outcome;
   }
 
   function reapCaches(): void {
