@@ -120,6 +120,11 @@ export class TokenExchanger {
     return { ok: true, accessToken: payload.access_token, expiresAt };
   }
 
+  /** Drops the exchanged token for this client token, so the next exchange asks again. */
+  forget(subjectToken: string): void {
+    this.cache.delete(this.key(subjectToken));
+  }
+
   /**
    * Drops entries whose tokens have expired.
    *

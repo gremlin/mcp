@@ -694,15 +694,22 @@ export class GremlinApi {
     const { params, ...fetchOptions } = options;
     const urlString = this.buildUrl(path, params);
 
-    const response = await this.fetch(urlString, {
+    const send = async (fresh: boolean) => this.fetch(urlString, {
         ...fetchOptions,
         headers: {
             'Content-Type': 'application/json',
-            'Authorization': await authorizationHeader(this.credential),
+            'Authorization': await authorizationHeader(this.credential, fresh),
             'User-Agent': this.userAgent,
             ...fetchOptions.headers,
         },
     });
+    let response = await send(false);
+    // An exchanged token the API refuses may be revoked on its own while its user is not; one fresh
+    // exchange tells the two apart. Once only, so a second refusal is final.
+    if (response.status === 401 && this.credential.kind === 'delegated') {
+      await response.body?.cancel();
+      response = await send(true);
+    }
     if (!response.ok) {
       const body = await response.text().catch(() => '');
       throw buildHttpError(response.status, body);

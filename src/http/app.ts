@@ -198,7 +198,8 @@ export function exchangeForApiCredential(exchanger: TokenExchanger): CredentialV
           : { status: 'unavailable' };
     }
 
-    const credential = delegatedCredential(accessToken, async () => {
+    const credential = delegatedCredential(accessToken, async (fresh) => {
+      if (fresh) exchanger.forget(accessToken);
       const current = await exchanger.exchange(accessToken);
       if (!current.ok) {
         throw new GremlinApiError('Token exchange failed', {
@@ -211,6 +212,23 @@ export function exchangeForApiCredential(exchanger: TokenExchanger): CredentialV
     });
     return { status: 'ok', credential };
   };
+}
+
+/**
+ * Calls `onRefused` when the credential's exchange is refused outright, so the client's next request
+ * gets the 401 that sends it to reauthorize, rather than a tool error per call until its cached
+ * validation lapses.
+ */
+function refusedAsInvalid(credential: GremlinCredential, onRefused: () => void): GremlinCredential {
+  if (credential.kind !== 'delegated') return credential;
+  return delegatedCredential(credential.value, async (fresh) => {
+    try {
+      return await credential.resolve(fresh);
+    } catch (error) {
+      if (error instanceof GremlinApiError && error.statusCode === 401) onRefused();
+      throw error;
+    }
+  });
 }
 
 export interface McpHttpApp {
@@ -452,7 +470,11 @@ export function createMcpHttpApp(
       token,
       clientId: '',
       scopes: [],
-      extra: { [CREDENTIAL_KEY]: outcome.credential },
+      extra: {
+        [CREDENTIAL_KEY]: refusedAsInvalid(outcome.credential, () =>
+          validated.set(fingerprint, { outcome: { status: 'invalid' }, at: Date.now() }),
+        ),
+      },
     };
     await serveMcp(req, res);
   }

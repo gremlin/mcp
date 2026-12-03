@@ -470,3 +470,57 @@ describe('GremlinApi metrics', () => {
     expect((points[0]!.value as Histogram).count).toBe(3);
   });
 });
+
+describe('GremlinApi with an exchanged token', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn());
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function exchanged() {
+    let minted = 0;
+    const resolve = vi.fn(async (fresh?: boolean) => {
+      if (fresh) minted++;
+      return `exchanged-${minted}`;
+    });
+    return { credential: { kind: 'delegated', value: 'client-token', resolve } as GremlinCredential, resolve };
+  }
+
+  const authorizations = () =>
+    (fetch as ReturnType<typeof vi.fn>).mock.calls.map(([, init]) => (init as RequestInit & { headers: Record<string, string> }).headers['Authorization']);
+
+  it('mints a fresh token once when the API refuses the cached one, and retries with it', async () => {
+    (fetch as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(mockResponse(401, 'unauthorized'))
+      .mockResolvedValueOnce(mockResponse(200, '{"ok":true}', { 'content-type': 'application/json' }));
+    const { credential, resolve } = exchanged();
+
+    const result = await new GremlinApi(credential, DEFAULT_SERVICE_URL).execute('GET', 'services/abc-123');
+
+    expect(result.status).toBe(200);
+    expect(authorizations()).toEqual(['Bearer exchanged-0', 'Bearer exchanged-1']);
+    expect(resolve.mock.calls).toEqual([[false], [true]]);
+  });
+
+  it('gives up after one fresh token, so a refusal cannot loop', async () => {
+    (fetch as ReturnType<typeof vi.fn>).mockResolvedValue(mockResponse(401, 'unauthorized'));
+    const { credential } = exchanged();
+
+    const error = await new GremlinApi(credential, DEFAULT_SERVICE_URL).execute('GET', 'services/abc-123').catch((e) => e);
+
+    expect(error).toBeInstanceOf(GremlinApiError);
+    expect(error.statusCode).toBe(401);
+    expect(authorizations()).toEqual(['Bearer exchanged-0', 'Bearer exchanged-1']);
+  });
+
+  it('does not retry an API key the API refuses', async () => {
+    (fetch as ReturnType<typeof vi.fn>).mockResolvedValue(mockResponse(401, 'unauthorized'));
+
+    await new GremlinApi(TEST_CREDENTIAL, DEFAULT_SERVICE_URL).execute('GET', 'services/abc-123').catch(() => {});
+
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});

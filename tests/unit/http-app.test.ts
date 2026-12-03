@@ -7,13 +7,16 @@ import { inputRequired, inputResponse, McpServer } from '@modelcontextprotocol/s
 
 import {
   createMcpHttpApp,
+  exchangeForApiCredential,
   type CredentialValidator,
   type ServerFactory,
   type ValidationOutcome,
 } from '../../src/http/app';
 import { PROTECTED_RESOURCE_PATH } from '../../src/auth/protected-resource';
-import { loadHostedConfig, type Env } from '../../src/config';
+import { DEFAULT_SERVICE_URL, loadHostedConfig, type Env } from '../../src/config';
 import { authorizationHeader, delegatedCredential, oauthCredential } from '../../src/auth/credential';
+import { GremlinApi, GremlinApiError } from '../../src/client/gremlin';
+import { TokenExchanger } from '../../src/auth/token-exchange';
 import type { GremlinCredential } from '../../src/auth/credential';
 import { createGremlinMcpServer } from '../../src/server';
 import { gatedServer } from './gated-server';
@@ -389,6 +392,28 @@ describe('MCP HTTP app', () => {
 
       expect(response.status).toBe(500);
       expect(text).not.toContain(TOKEN_A);
+    });
+
+    it.each([
+      { refusal: 'refused', statusCode: 401, noRetry: true, next: 401 },
+      // An outage says nothing about the token: sending every active user to reauthorize during a
+      // blip is what CredentialValidator exists to prevent.
+      { refusal: 'unavailable', statusCode: 503, noRetry: false, next: 200 },
+    ])('answers $next after an exchange that is $refusal for a validated credential', async ({ statusCode, noRetry, next }) => {
+      const validate = vi.fn<CredentialValidator>(async (accessToken) => ({
+        status: 'ok',
+        credential: delegatedCredential(accessToken, async () => {
+          throw new GremlinApiError('Token exchange failed', { isInputError: false, statusCode, noRetry });
+        }),
+      }));
+      harness = await startApp(credentialReportingServer, validate);
+
+      const call = await rpcBody(await mcpRequest(harness.origin, { token: TOKEN_A, body: callTool(2, 'whoami') }));
+      const response = await mcpRequest(harness.origin, { token: TOKEN_A, body: LIST_TOOLS });
+
+      expect(call.result.isError).toBe(true);
+      expect(response.status).toBe(next);
+      expect(validate).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -794,5 +819,41 @@ describe('MCP HTTP app', () => {
       harness = await startApp();
       expect(await framing(await send(harness.origin))).toMatchSnapshot();
     });
+  });
+});
+
+describe('exchangeForApiCredential', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('retries a call the API refuses with a newly exchanged token', async () => {
+    let minted = 0;
+    const presented: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string | URL, init: RequestInit) => {
+      if (String(url).endsWith('/oauth2/token')) {
+        minted++;
+        return new Response(JSON.stringify({ access_token: `exchanged-${minted}`, expires_in: 300 }), { status: 200 });
+      }
+      const authorization = (init.headers as Record<string, string>)['Authorization']!;
+      presented.push(authorization);
+      return authorization === 'Bearer exchanged-1'
+        ? new Response('', { status: 401 })
+        : new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } });
+    }));
+    const exchanger = new TokenExchanger({
+      tokenEndpoint: 'https://api.gremlin.com/v1/oauth2/token',
+      clientId: 'gremlin_oid_mcp',
+      clientSecret: 'shhh',
+      targetResource: 'https://api.gremlin.com',
+    });
+
+    const outcome = await exchangeForApiCredential(exchanger)(TOKEN_A);
+    if (outcome.status !== 'ok') throw new Error(`validation failed: ${outcome.status}`);
+    const result = await new GremlinApi(outcome.credential, DEFAULT_SERVICE_URL).execute('GET', 'services/abc-123');
+
+    expect(result.status).toBe(200);
+    expect(presented).toEqual(['Bearer exchanged-1', 'Bearer exchanged-2']);
+    expect(minted).toBe(2);
   });
 });

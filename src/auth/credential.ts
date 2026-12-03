@@ -13,12 +13,13 @@ export type GremlinCredential =
    *
    * `value` is the *client's* token, kept only as the identity this delegation belongs to and as
    * the input to the next exchange; it is never sent anywhere as a credential. `resolve` returns a
-   * currently-valid API token, exchanging again when the last is close to expiry.
+   * currently-valid API token, exchanging again when the last is close to expiry, or always when
+   * `fresh` is set.
    */
   | {
       readonly kind: 'delegated';
       readonly value: string;
-      readonly resolve: () => Promise<string>;
+      readonly resolve: (fresh?: boolean) => Promise<string>;
     };
 
 import { createHash } from 'node:crypto';
@@ -49,7 +50,7 @@ export function credentialFingerprint(credential: GremlinCredential): string {
  * Resolved per request rather than once per session, so a revoked grant stops working within the
  * exchanged token's lifetime.
  */
-export async function authorizationHeader(credential: GremlinCredential): Promise<string> {
+export async function authorizationHeader(credential: GremlinCredential, fresh = false): Promise<string> {
   switch (credential.kind) {
     case 'apiKey':
       return `Key ${credential.value}`;
@@ -59,7 +60,7 @@ export async function authorizationHeader(credential: GremlinCredential): Promis
       return `Bearer ${credential.value}`;
     case 'delegated':
       // Note what is absent: `credential.value`. The client's token never reaches a header.
-      return `Bearer ${await credential.resolve()}`;
+      return `Bearer ${await credential.resolve(fresh)}`;
   }
 }
 
@@ -81,7 +82,7 @@ export function oauthCredential(accessToken: string): GremlinCredential {
 /** Builds a {@link GremlinCredential} of kind `delegated`; see the type for what `value` holds. */
 export function delegatedCredential(
   subjectToken: string,
-  resolve: () => Promise<string>,
+  resolve: (fresh?: boolean) => Promise<string>,
 ): GremlinCredential {
   return { kind: 'delegated', value: subjectToken, resolve };
 }
