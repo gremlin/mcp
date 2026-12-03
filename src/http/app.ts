@@ -296,8 +296,9 @@ export function createMcpHttpApp(
   // revisions served. Those are reported here too, one line each, since every 2025 client sends one.
   const mcp = createMcpHandler(({ authInfo }) => createServerForCredential(credentialOf(authInfo)), {
     legacy: 'reject',
-    // Quoted, since the message can carry text from the request.
-    onerror: (error) => process.stderr.write(`MCP handler: ${JSON.stringify(error.message)}\n`),
+    // Quoted, since the message can carry text from the request, and cut short, since that text
+    // can be most of a 4 MiB body.
+    onerror: (error) => process.stderr.write(`MCP handler: ${JSON.stringify(error.message.slice(0, 1024))}\n`),
   });
 
   const serveMcp = toNodeHandler(

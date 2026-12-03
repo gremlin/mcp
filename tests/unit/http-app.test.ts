@@ -331,6 +331,20 @@ describe('MCP HTTP app', () => {
     });
   });
 
+  it('logs at most a bounded line for a refused request, whatever the client sent', async () => {
+    harness = await startApp();
+    const write = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      const body = { ...INITIALIZE, params: { ...INITIALIZE.params, protocolVersion: 'x'.repeat(100_000) } };
+      expect((await mcpRequest(harness.origin, { token: TOKEN_A, body })).status).toBe(400);
+      const lines = write.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith('MCP handler:'));
+      expect(lines.length).toBeGreaterThan(0);
+      expect(Math.max(...lines.map((line) => line.length))).toBeLessThan(1100);
+    } finally {
+      write.mockRestore();
+    }
+  });
+
   describe('per-user isolation', () => {
     it('builds a separate server and API client for every request', async () => {
       // Tools and resources close over a GremlinApi that holds both the credential and its own
