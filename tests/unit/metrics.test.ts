@@ -156,6 +156,19 @@ describe('observeOperations', () => {
     );
   });
 
+  it('names a tool registered after its call arrived, as the first call to a new hosted process is', async () => {
+    const registered = new Set<string>();
+    const tracker = createMcpMetrics('http').operations((name) => registered.has(name));
+
+    tracker.received({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: KNOWN_TOOL } });
+    registered.add(KNOWN_TOOL);
+    tracker.sent({ jsonrpc: '2.0', id: 1, error: { code: -32603, message: 'failed' } });
+
+    expect(await operations()).toEqual([
+      expect.objectContaining({ 'gen_ai.tool.name': KNOWN_TOOL, 'error.type': '-32603' }),
+    ]);
+  });
+
   it('records the JSON-RPC code for any other failed tool call, as v1 did', async () => {
     mcp.request(1, 'tools/call', { name: KNOWN_TOOL });
     await mcp.error(1, -32602);

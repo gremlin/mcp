@@ -176,6 +176,12 @@ export function createMcpMetrics(transport: keyof typeof TRANSPORT_ATTRIBUTES) {
     operations(isKnownTool: (name: string) => boolean) {
       const pending = new Map<RequestId, PendingOperation>();
 
+      // Asked when the operation finishes, not when it arrives: on the hosted server the first
+      // request in a process is received before building its server registers the tool names.
+      function isKnown(call: ToolCall): call is { name: string } {
+        return typeof call.name === 'string' && isKnownTool(call.name);
+      }
+
       function finish(id: RequestId, outcome: Attributes): void {
         const request = pending.get(id);
         if (!request) return;
@@ -185,8 +191,8 @@ export function createMcpMetrics(transport: keyof typeof TRANSPORT_ATTRIBUTES) {
           [ATTR_MCP_METHOD_NAME]: request.method,
           ...(request.protocolVersion && { [ATTR_MCP_PROTOCOL_VERSION]: request.protocolVersion }),
           ...(request.client && { [ATTR_USER_AGENT_NAME]: request.client }),
-          ...(request.tool !== undefined && {
-            [ATTR_GEN_AI_TOOL_NAME]: request.tool,
+          ...(request.toolCall && {
+            [ATTR_GEN_AI_TOOL_NAME]: isKnown(request.toolCall) ? request.toolCall.name : OTHER,
             [ATTR_GEN_AI_OPERATION_NAME]: GEN_AI_OPERATION_EXECUTE_TOOL,
           }),
           ...outcome,
@@ -205,7 +211,8 @@ export function createMcpMetrics(transport: keyof typeof TRANSPORT_ATTRIBUTES) {
         if (isJSONRPCErrorResponse(message) && message.id !== undefined) {
           // SDK v2 answers a call to an unknown tool with a JSON-RPC error where v1 sent an isError
           // result; it is recorded as v1 recorded it, as tool_error alone.
-          if (pending.get(message.id)?.unknownTool) {
+          const call = pending.get(message.id)?.toolCall;
+          if (call && typeof call.name === 'string' && !isKnown(call)) {
             return { id: message.id, outcome: { [ATTR_ERROR_TYPE]: ERROR_TYPE_TOOL_ERROR } };
           }
           const code = String(message.error.code);
@@ -233,10 +240,7 @@ export function createMcpMetrics(transport: keyof typeof TRANSPORT_ATTRIBUTES) {
               ...(typeof version === 'string' && {
                 protocolVersion: PROTOCOL_VERSIONS.has(version) ? version : OTHER,
               }),
-              ...(message.method === METHOD_TOOLS_CALL && {
-                tool: typeof name === 'string' && isKnownTool(name) ? name : OTHER,
-                unknownTool: typeof name === 'string' && !isKnownTool(name),
-              }),
+              ...(message.method === METHOD_TOOLS_CALL && { toolCall: { name } }),
             });
           } else if (isJSONRPCNotification(message) && message.method === NOTIFICATION_CANCELLED) {
             // The SDK sends no response to a cancelled request.
@@ -279,8 +283,12 @@ interface PendingOperation {
   method: string;
   client?: string;
   protocolVersion?: string;
-  tool?: string;
-  unknownTool?: boolean;
+  toolCall?: ToolCall;
+}
+
+/** A `tools/call`, with the name as the client sent it. */
+interface ToolCall {
+  name: unknown;
 }
 
 /** The name from a client's self-reported `clientInfo`, cut to {@link MAX_CLIENT_NAME_LENGTH}. */
