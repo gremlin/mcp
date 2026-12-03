@@ -1,5 +1,4 @@
-import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
-import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
+import type { JSONRPCMessage, Transport } from '@modelcontextprotocol/server';
 import type { Histogram } from '@opentelemetry/sdk-metrics';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
@@ -103,25 +102,51 @@ describe('observeOperations', () => {
     ]);
   });
 
-  it('records the JSON-RPC error code, and keeps unknown tool and method names out of the labels', async () => {
+  it('records the JSON-RPC error for an unknown tool as tool_error, as v1 recorded its isError result, and keeps unknown names out of the labels', async () => {
     mcp.request(1, 'tools/call', { name: 'not-a-tool' });
     await mcp.error(1, -32602);
     mcp.request(2, 'made/up');
     await mcp.error(2, -32601);
 
-    expect(await operations()).toEqual([
-      expect.objectContaining({
-        'mcp.method.name': 'tools/call',
-        'gen_ai.tool.name': '_OTHER',
-        'error.type': '-32602',
-        'rpc.response.status_code': '-32602',
-      }),
+    const [toolCall, madeUp] = await operations();
+    expect(toolCall).toEqual({
+      'mcp.method.name': 'tools/call',
+      'gen_ai.tool.name': '_OTHER',
+      'gen_ai.operation.name': 'execute_tool',
+      'error.type': 'tool_error',
+      'network.transport': 'tcp',
+      'network.protocol.name': 'http',
+    });
+    expect(madeUp).toEqual(
       expect.objectContaining({
         'mcp.method.name': '_OTHER',
         'error.type': '-32601',
         'rpc.response.status_code': '-32601',
       }),
+    );
+  });
+
+  it('records the JSON-RPC code for any other failed tool call, as v1 did', async () => {
+    mcp.request(1, 'tools/call', { name: KNOWN_TOOL });
+    await mcp.error(1, -32602);
+    mcp.request(2, 'tools/call', {});
+    await mcp.error(2, -32603);
+
+    expect(await operations()).toEqual([
+      expect.objectContaining({ 'gen_ai.tool.name': KNOWN_TOOL, 'error.type': '-32602', 'rpc.response.status_code': '-32602' }),
+      expect.objectContaining({ 'gen_ai.tool.name': '_OTHER', 'error.type': '-32603', 'rpc.response.status_code': '-32603' }),
     ]);
+  });
+
+  it('labels methods as SDK v1 listed them, whatever the installed SDK knows', async () => {
+    mcp.request(1, 'tasks/get');
+    await mcp.error(1, -32601);
+    mcp.request(2, 'server/discover');
+    await mcp.error(2, -32601);
+    mcp.request(3, 'subscriptions/listen');
+    await mcp.error(3, -32601);
+
+    expect((await operations()).map((a) => a['mcp.method.name']).sort()).toEqual(['_OTHER', 'tasks/get']);
   });
 
   it('labels a made-up method _OTHER however its request ends', async () => {

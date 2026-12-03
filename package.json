@@ -1,6 +1,6 @@
 {
   "name": "@gremlin/mcp-server",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "Gremlin MCP Server",
   "main": "build/main.mjs",
   "bin": "build/main.mjs",
@@ -27,10 +27,12 @@
   "license": "Apache-2.0",
   "dependencies": {
     "@isaacs/ttlcache": "^1.1.1",
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/node": "^2.1.2",
+    "@modelcontextprotocol/server": "^2.4.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "^2.4.0",
     "@opentelemetry/api": "^1.10.0",
     "@opentelemetry/core": "^3.0.0",
     "@opentelemetry/exporter-metrics-otlp-http": "^0.300.0",

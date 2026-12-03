@@ -1,4 +1,4 @@
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer } from '@modelcontextprotocol/server';
 
 import { GremlinApi } from './client/gremlin';
 import { registerResources } from './resources/index.js';
@@ -7,7 +7,7 @@ import { registerTools } from './tools/index.js';
 import type { GremlinCredential } from './auth/credential';
 
 export const SERVER_NAME = 'Gremlin Inc Server';
-export const SERVER_VERSION = '3.0.0';
+export const SERVER_VERSION = '3.1.0';
 
 /**
  * Builds a fully-registered MCP server bound to exactly one credential.

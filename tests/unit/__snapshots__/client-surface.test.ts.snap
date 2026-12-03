@@ -63,7 +63,7 @@ exports[`client-visible MCP surface > after initialize > answers a missing argum
   "result": {
     "content": [
       {
-        "text": "MCP error -32602: Input validation error: Invalid arguments for tool get_team: Invalid input: expected string, received undefined at teamId",
+        "text": "Input validation error: Invalid arguments for tool get_team: teamId: Invalid input: expected string, received undefined",
         "type": "text",
       },
     ],
@@ -143,7 +143,7 @@ exports[`client-visible MCP surface > after initialize > answers a wrongly typed
   "result": {
     "content": [
       {
-        "text": "MCP error -32602: Input validation error: Invalid arguments for tool get_team: Invalid input: expected string, received number at teamId",
+        "text": "Input validation error: Invalid arguments for tool get_team: teamId: Invalid input: expected string, received number",
         "type": "text",
       },
     ],
@@ -165,17 +165,12 @@ exports[`client-visible MCP surface > after initialize > answers an unknown meth
 
 exports[`client-visible MCP surface > after initialize > answers an unknown tool the same way 1`] = `
 {
+  "error": {
+    "code": -32602,
+    "message": "Tool no_such_tool not found",
+  },
   "id": "<request id>",
   "jsonrpc": "2.0",
-  "result": {
-    "content": [
-      {
-        "text": "MCP error -32602: Tool no_such_tool not found",
-        "type": "text",
-      },
-    ],
-    "isError": true,
-  },
 }
 `;
 
@@ -260,7 +255,10 @@ exports[`client-visible MCP surface > after initialize > answers resources/read 
 {
   "error": {
     "code": -32602,
-    "message": "MCP error -32602: Resource gremlin://nothing/here not found",
+    "data": {
+      "uri": "gremlin://nothing/here",
+    },
+    "message": "Resource not found: gremlin://nothing/here",
   },
   "id": "<request id>",
   "jsonrpc": "2.0",
@@ -309,11 +307,8 @@ exports[`client-visible MCP surface > after initialize > answers tools/list the 
           "title": "List Services",
         },
         "description": "Lists available reliability management services (RM Services for short). Returns service names, descriptions, score, and targeting information.",
-        "execution": {
-          "taskSupport": "forbidden",
-        },
         "inputSchema": {
-          "$schema": "http://json-schema.org/draft-07/schema#",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
           "properties": {},
           "type": "object",
         },
@@ -326,11 +321,8 @@ exports[`client-visible MCP surface > after initialize > answers tools/list the 
           "title": "Get Service Dependencies",
         },
         "description": "Retrieves the service dependencies for a specific service.",
-        "execution": {
-          "taskSupport": "forbidden",
-        },
         "inputSchema": {
-          "$schema": "http://json-schema.org/draft-07/schema#",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
           "properties": {
             "serviceId": {
               "description": "The ID of the service to retrieve the dependencies for",
@@ -356,11 +348,8 @@ exports[`client-visible MCP surface > after initialize > answers tools/list the 
           "title": "Get Service Status Checks",
         },
         "description": "Retrieves the status checks for a specific service.",
-        "execution": {
-          "taskSupport": "forbidden",
-        },
         "inputSchema": {
-          "$schema": "http://json-schema.org/draft-07/schema#",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
           "properties": {
             "serviceId": {
               "description": "The ID of the service to retrieve status checks for.",
@@ -386,11 +375,8 @@ exports[`client-visible MCP surface > after initialize > answers tools/list the 
           "title": "List Service Risks",
         },
         "description": "Lists the risks associated with a specific service.",
-        "execution": {
-          "taskSupport": "forbidden",
-        },
         "inputSchema": {
-          "$schema": "http://json-schema.org/draft-07/schema#",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
           "properties": {
             "serviceId": {
               "description": "The ID of the service to retrieve risks for.",
@@ -416,11 +402,8 @@ exports[`client-visible MCP surface > after initialize > answers tools/list the 
           "title": "Get Reliability Report",
         },
         "description": "Retrieves the reliability report for a specific service.",
-        "execution": {
-          "taskSupport": "forbidden",
-        },
         "inputSchema": {
-          "$schema": "http://json-schema.org/draft-07/schema#",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
           "properties": {
             "date": {
               "description": "The date for which to retrieve the reliability report, in YYYY-MM-DD format. Defaults to today.",
@@ -450,11 +433,8 @@ exports[`client-visible MCP surface > after initialize > answers tools/list the 
           "title": "Get Reliability Experiments",
         },
         "description": "Retrieves recent reliability experiment for a specific service.",
-        "execution": {
-          "taskSupport": "forbidden",
-        },
         "inputSchema": {
-          "$schema": "http://json-schema.org/draft-07/schema#",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
           "properties": {
             "dependencyId": {
               "description": "The ID of the dependency to retrieve the reliability experiment for, if applicable.",
@@ -496,11 +476,8 @@ exports[`client-visible MCP surface > after initialize > answers tools/list the 
           "title": "Get Recent Reliability Tests",
         },
         "description": "Retrieves recent reliability tests for a given team.",
-        "execution": {
-          "taskSupport": "forbidden",
-        },
         "inputSchema": {
-          "$schema": "http://json-schema.org/draft-07/schema#",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
           "properties": {
             "pageSize": {
               "description": "The maximum number of results to return. Defaults to 5.",
@@ -529,11 +506,8 @@ exports[`client-visible MCP surface > after initialize > answers tools/list the 
           "title": "Get Current Test Suite",
         },
         "description": "Retrieves the current test suite for a specific team. Or all if no team is specified.",
-        "execution": {
-          "taskSupport": "forbidden",
-        },
         "inputSchema": {
-          "$schema": "http://json-schema.org/draft-07/schema#",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
           "properties": {
             "teamId": {
               "description": "The ID of the team you're examining the current test suite for.",
@@ -554,11 +528,8 @@ exports[`client-visible MCP surface > after initialize > answers tools/list the 
           "title": "Run Reliability Test",
         },
         "description": "Run a reliability test for a service. Use get_reliability_report to discover valid reliabilityTestId, dependencyId, and failureFlagName values for a service. You can also extract these parameters from a previous reliability test run (via get_reliability_experiments) to rerun a test. Requires the SERVICES_RUN privilege. This call may fail with HTTP 400 if a test is already running or scheduled for the service. When this happens, use get_pending_test_runs to see what is queued and wait for it to finish before retrying.",
-        "execution": {
-          "taskSupport": "forbidden",
-        },
         "inputSchema": {
-          "$schema": "http://json-schema.org/draft-07/schema#",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
           "properties": {
             "dependencyId": {
               "description": "The ID of the dependency to target, if the test is a dependency test. Found in the reliability report's policyStates.",
@@ -601,11 +572,8 @@ exports[`client-visible MCP surface > after initialize > answers tools/list the 
           "title": "Get Pending Test Runs",
         },
         "description": "Get pending reliability test runs for a service, ordered by expected trigger time. Shows tests queued via schedule, Run All, or manual trigger that have not yet started. Use this to check whether a test is already queued before calling run_reliability_test, or to understand why run_reliability_test returned a 400 error.",
-        "execution": {
-          "taskSupport": "forbidden",
-        },
         "inputSchema": {
-          "$schema": "http://json-schema.org/draft-07/schema#",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
           "properties": {
             "serviceId": {
               "description": "The ID of the service to check for pending test runs.",
@@ -631,11 +599,8 @@ exports[`client-visible MCP surface > after initialize > answers tools/list the 
           "title": "List Teams",
         },
         "description": "Lists all teams you have access to. Returns a summary per team (identifier, name, production, created_at). Use get_team for a team's full details.",
-        "execution": {
-          "taskSupport": "forbidden",
-        },
         "inputSchema": {
-          "$schema": "http://json-schema.org/draft-07/schema#",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
           "properties": {},
           "type": "object",
         },
@@ -648,11 +613,8 @@ exports[`client-visible MCP surface > after initialize > answers tools/list the 
           "title": "Get Team",
         },
         "description": "Fetches the full details of a single team, including its state, preferences, client versions, and certificate metadata.",
-        "execution": {
-          "taskSupport": "forbidden",
-        },
         "inputSchema": {
-          "$schema": "http://json-schema.org/draft-07/schema#",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
           "properties": {
             "teamId": {
               "description": "The team identifier. Use the list_teams tool to find available teams and match by name or ID.",
@@ -673,11 +635,8 @@ exports[`client-visible MCP surface > after initialize > answers tools/list the 
           "title": "Get Pricing Report",
         },
         "description": "Fetches the pricing usage report for the company over a specified date range. Returns usage broken down by tracking period including active agents, targetable applications, and unique targets by type (host, container, application).",
-        "execution": {
-          "taskSupport": "forbidden",
-        },
         "inputSchema": {
-          "$schema": "http://json-schema.org/draft-07/schema#",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
           "properties": {
             "endDate": {
               "description": "End date (yyyy-mm-dd) for the pricing usage. Should be within the current contract duration.",
@@ -712,11 +671,8 @@ exports[`client-visible MCP surface > after initialize > answers tools/list the 
           "title": "Get Agent Summary",
         },
         "description": "Loads the client (agent) summary for a team over a specified time period. Shows agent activity and status. Requires a teamId, use the list_teams tool first to find available teams.",
-        "execution": {
-          "taskSupport": "forbidden",
-        },
         "inputSchema": {
-          "$schema": "http://json-schema.org/draft-07/schema#",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
           "properties": {
             "end": {
               "description": "End date (yyyy-mm-dd) for the report.",
@@ -757,11 +713,8 @@ exports[`client-visible MCP surface > after initialize > answers tools/list the 
           "title": "Get Experiment Summary",
         },
         "description": "Loads the attack summary for a team over a specified time period. Shows attack activity and results. Requires a teamId, use the list_teams tool first to find available teams.",
-        "execution": {
-          "taskSupport": "forbidden",
-        },
         "inputSchema": {
-          "$schema": "http://json-schema.org/draft-07/schema#",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
           "properties": {
             "end": {
               "description": "End date (yyyy-mm-dd) for the report.",
@@ -802,11 +755,8 @@ exports[`client-visible MCP surface > after initialize > answers tools/list the 
           "title": "Get Container",
         },
         "description": "Fetches a single container by its ID — a quick point lookup, not a search. Returns the container's id, clientId, name, and labels.",
-        "execution": {
-          "taskSupport": "forbidden",
-        },
         "inputSchema": {
-          "$schema": "http://json-schema.org/draft-07/schema#",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
           "properties": {
             "containerId": {
               "description": "The ID of the container to look up.",
@@ -832,11 +782,8 @@ exports[`client-visible MCP surface > after initialize > answers tools/list the 
           "title": "Match Containers",
         },
         "description": "Previews which of the team's containers a targeting selector would match, using the same matching logic a real Service's targeting strategy uses — so this shows exactly what a Service would target, without creating one. Exactly one of isAll, ids, or multiSelectLabels must be set: isAll matches every container for the team; ids matches containers whose id is in the given list; multiSelectLabels matches by label, where each key maps to a list of acceptable values (keys are combined with AND, values within a key with OR). Use list_container_label_keys first to discover valid label keys for multiSelectLabels. Returns matchedContainers plus totalContainerCount (the full team container count, so you can report e.g. "12 of 340 matched").",
-        "execution": {
-          "taskSupport": "forbidden",
-        },
         "inputSchema": {
-          "$schema": "http://json-schema.org/draft-07/schema#",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
           "properties": {
             "ids": {
               "description": "Match containers whose id is in this list. Mutually exclusive with isAll and multiSelectLabels.",
@@ -881,11 +828,8 @@ exports[`client-visible MCP surface > after initialize > answers tools/list the 
           "title": "List Container Label Keys",
         },
         "description": "Lists the distinct label keys observed across all of the team's containers (keys only — no values or counts). Use this to discover what label keys are available before building a multiSelectLabels selector for match_containers.",
-        "execution": {
-          "taskSupport": "forbidden",
-        },
         "inputSchema": {
-          "$schema": "http://json-schema.org/draft-07/schema#",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
           "properties": {
             "teamId": {
               "description": "The team identifier. Use the list_teams tool to find available teams and match by name or ID.",
@@ -906,11 +850,8 @@ exports[`client-visible MCP surface > after initialize > answers tools/list the 
           "title": "Search Gremlin API",
         },
         "description": "Search the Gremlin OpenAPI spec to discover available API endpoints. Returns matching endpoints with their method, path, parameters, and request body schema. Each result also includes a \`responses\` summary (status code → response content-types, e.g. {"202": {"content": {"text/plain": {}}}}) so you know in advance whether the API tools will return JSON or plain text for that endpoint. Use this before read_gremlin_api, create_gremlin_api, update_gremlin_api or delete_gremlin_api to find the correct path and parameter names. Paths use OpenAPI template syntax (e.g. /reliability-tests/{reliabilityTestId}/runs) — pass them directly to the API tools.",
-        "execution": {
-          "taskSupport": "forbidden",
-        },
         "inputSchema": {
-          "$schema": "http://json-schema.org/draft-07/schema#",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
           "properties": {
             "limit": {
               "description": "Maximum number of results to return. Defaults to 10.",
@@ -944,11 +885,8 @@ exports[`client-visible MCP surface > after initialize > answers tools/list the 
           "title": "Read Gremlin API",
         },
         "description": "Read any Gremlin API endpoint with a GET request. Use search_gremlin_api first to discover the correct path and parameter names. The path should use OpenAPI template syntax for path parameters (e.g. /reliability-tests/{reliabilityTestId}/runs) — they are substituted automatically. This tool cannot change anything; use create_gremlin_api, update_gremlin_api or delete_gremlin_api for writes. On success (2xx), returns { status, contentType, isJsonBody, body }. \`body\` is the parsed JSON when isJsonBody is true; otherwise it is the raw response text (e.g. a bare-text ID). isJsonBody: false on a 2xx response is a normal, successful result — not an error, even when the response is labeled JSON but fails to parse; the raw text is returned instead. Only a 4xx/5xx response or a network-level failure calling the API is reported as a tool error, not in this envelope.",
-        "execution": {
-          "taskSupport": "forbidden",
-        },
         "inputSchema": {
-          "$schema": "http://json-schema.org/draft-07/schema#",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
           "properties": {
             "path": {
               "description": "API path as shown in the OpenAPI spec, e.g. /reliability-tests/{reliabilityTestId}/runs. Leading slash is optional.",
@@ -992,11 +930,8 @@ exports[`client-visible MCP surface > after initialize > answers tools/list the 
           "title": "Create Gremlin Resource or Run Experiment",
         },
         "description": "Send a POST request to a Gremlin API endpoint, to create a resource or start a run. Use search_gremlin_api first to discover the correct path, parameter names and body schema. WARNING: This tool can trigger real chaos experiments against live systems. Verify the endpoint and parameters carefully. On success (2xx), returns { status, contentType, isJsonBody, body }. \`body\` is the parsed JSON when isJsonBody is true; otherwise it is the raw response text (e.g. a bare-text ID). isJsonBody: false on a 2xx response is a normal, successful result — not an error, even when the response is labeled JSON but fails to parse; the raw text is returned instead. Only a 4xx/5xx response or a network-level failure calling the API is reported as a tool error, not in this envelope.",
-        "execution": {
-          "taskSupport": "forbidden",
-        },
         "inputSchema": {
-          "$schema": "http://json-schema.org/draft-07/schema#",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
           "properties": {
             "body": {
               "additionalProperties": {},
@@ -1052,11 +987,8 @@ exports[`client-visible MCP surface > after initialize > answers tools/list the 
           "title": "Update Gremlin Resource",
         },
         "description": "Modify an existing Gremlin resource with a PUT or PATCH request. Use PUT to replace a resource and PATCH to change part of one; search_gremlin_api shows which an endpoint accepts. Use search_gremlin_api first to discover the correct path, parameter names and body schema. On success (2xx), returns { status, contentType, isJsonBody, body }. \`body\` is the parsed JSON when isJsonBody is true; otherwise it is the raw response text (e.g. a bare-text ID). isJsonBody: false on a 2xx response is a normal, successful result — not an error, even when the response is labeled JSON but fails to parse; the raw text is returned instead. Only a 4xx/5xx response or a network-level failure calling the API is reported as a tool error, not in this envelope.",
-        "execution": {
-          "taskSupport": "forbidden",
-        },
         "inputSchema": {
-          "$schema": "http://json-schema.org/draft-07/schema#",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
           "properties": {
             "body": {
               "additionalProperties": {},
@@ -1121,11 +1053,8 @@ exports[`client-visible MCP surface > after initialize > answers tools/list the 
           "title": "Delete Gremlin Resource",
         },
         "description": "Delete a Gremlin resource, or halt a running experiment, with a DELETE request. Use search_gremlin_api first to discover the correct path and parameter names. On success (2xx), returns { status, contentType, isJsonBody, body }. \`body\` is the parsed JSON when isJsonBody is true; otherwise it is the raw response text (e.g. a bare-text ID). isJsonBody: false on a 2xx response is a normal, successful result — not an error, even when the response is labeled JSON but fails to parse; the raw text is returned instead. Only a 4xx/5xx response or a network-level failure calling the API is reported as a tool error, not in this envelope.",
-        "execution": {
-          "taskSupport": "forbidden",
-        },
         "inputSchema": {
-          "$schema": "http://json-schema.org/draft-07/schema#",
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
           "properties": {
             "confirmExecution": {
               "description": "Set to true only when your MCP client does not support interactive prompts (elicitation). This skips the extra confirmation for endpoints that can trigger live experiments; it is not a substitute for asking the user. Verify the endpoint and parameters first.",
