@@ -469,7 +469,7 @@ make inspector
 make bump VERSION=patch   # or minor / major
 ```
 
-Updates the version everywhere it's hardcoded (`package.json`, `package-lock.json`, `src/main.ts`, `src/client/gremlin.ts`). Bump once per release, not on every PR. The release pipeline rejects a tag that doesn't match `package.json` or a version that's already on npm.
+Updates the version everywhere it's hardcoded (`package.json`, `package-lock.json`, `src/server.ts`, `src/client/gremlin.ts`). Bump once per release, not on every PR. The release pipeline rejects a tag that doesn't match `package.json` or a version that's already on npm.
 
 ### Publishing
 
