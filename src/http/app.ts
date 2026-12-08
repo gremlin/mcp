@@ -19,6 +19,7 @@ import {
   PROTECTED_RESOURCE_PATH,
 } from '../auth/protected-resource';
 import { GremlinApi, GremlinApiError } from '../client/gremlin';
+import { log } from '../log';
 import { createMcpMetrics, type RejectionReason, type SessionEndReason } from '../metrics';
 import { createGremlinMcpServer } from '../server';
 import { isRegisteredTool } from '../tools/index';
@@ -321,7 +322,7 @@ export function createMcpHttpApp(
     createServerForCredential = (credential) => createGremlinMcpServer(credential, config.serviceUrl),
     validateCredential,
     reapCredentialCaches = () => {},
-    writeAccessLog = (entry) => process.stdout.write(`${JSON.stringify(entry)}\n`),
+    writeAccessLog = (entry) => log.info('request', { ...entry }),
   }: {
     config: HttpAppConfig;
     createServerForCredential?: ServerFactory;
@@ -426,11 +427,11 @@ export function createMcpHttpApp(
   async function handleMcpRequest(
     req: IncomingMessage,
     res: ServerResponse,
-    log: AccessLogContext,
+    context: AccessLogContext,
   ): Promise<void> {
-    const { source } = log;
+    const { source } = context;
     const reject = (reason: RejectionReason) => {
-      log.rejection = reason;
+      context.rejection = reason;
       telemetry.rejected(reason, isTrustedSource(trustedSources, source));
     };
 
@@ -459,7 +460,7 @@ export function createMcpHttpApp(
     // rather than one per request. The session binds to the subject that comes back.
     const fingerprint = credentialFingerprint(oauthCredential(token));
     const sessionId = sessionIdFrom(req);
-    log.session = sessionId;
+    context.session = sessionId;
 
     const outcome = await identify(token, fingerprint, source);
     if (outcome.status === 'throttled') {
@@ -507,7 +508,7 @@ export function createMcpHttpApp(
       return;
     }
     const { identity, credential } = outcome;
-    log.subject = identity.subject;
+    context.subject = identity.subject;
 
     if (sessionId) {
       const existing = sessions.get(sessionId);
@@ -567,9 +568,7 @@ export function createMcpHttpApp(
     }
     if (sessions.size >= config.maxSessions) {
       reject('at_capacity');
-      process.stderr.write(
-        `Refusing new MCP session: at capacity (${sessions.size}/${config.maxSessions})\n`,
-      );
+      log.warn('refusing new session: at capacity', { sessions: sessions.size, max: config.maxSessions });
       sendJson(
         res,
         503,
@@ -595,7 +594,7 @@ export function createMcpHttpApp(
       sessionIdGenerator: () => randomUUID(),
       onsessioninitialized: (id: string) => {
         // The id the initialize created, so the request that opened a session is attributable to it.
-        log.session = id;
+        context.session = id;
         sessions.set(id, {
           transport,
           subject: identity.subject,
@@ -624,12 +623,12 @@ export function createMcpHttpApp(
     const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
 
     // Health checks are the load balancer polling every few seconds, and would drown everything else.
-    const log: AccessLogContext = { source: sourceKey(req) };
+    const context: AccessLogContext = { source: sourceKey(req) };
     if (url.pathname !== HEALTH_PATH) {
       const startedAt = performance.now();
       // `close` rather than `finish`, so a client hanging up on a stream still gets a line.
       res.once('close', () =>
-        writeAccessLog(accessLogEntry(req, res, log, performance.now() - startedAt, new Date())),
+        writeAccessLog(accessLogEntry(req, res, context, performance.now() - startedAt)),
       );
     }
 
@@ -659,10 +658,8 @@ export function createMcpHttpApp(
       return;
     }
 
-    handleMcpRequest(req, res, log).catch((error: unknown) => {
-      process.stderr.write(
-        `MCP request failed: ${error instanceof Error ? error.stack : String(error)}\n`,
-      );
+    handleMcpRequest(req, res, context).catch((error: unknown) => {
+      log.error('request failed', { error });
       if (!res.headersSent) {
         sendJson(res, 500, {
           jsonrpc: '2.0',

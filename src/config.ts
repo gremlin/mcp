@@ -2,6 +2,7 @@ import type { BlockList } from 'node:net';
 
 import z from 'zod';
 
+import { log } from './log';
 import { parseSourceRange, trustedSourcesFrom, type SourceRange } from './http/source-limits';
 
 /**
@@ -233,11 +234,11 @@ export function loadHostedConfig(env: Env): Loaded<HostedConfig> {
 export function loadOrExit<T>(loader: (env: Env) => Loaded<T>): T {
   try {
     const { config, warnings } = loader(process.env);
-    for (const warning of warnings) process.stderr.write(`Warning: ${warning}\n`);
+    for (const warning of warnings) log.warn(warning);
     return config;
   } catch (error) {
     if (!(error instanceof ConfigError)) throw error;
-    process.stderr.write(`${error.message}\n`);
+    log.error('invalid configuration', { problems: error.problems });
     process.exit(1);
   }
 }

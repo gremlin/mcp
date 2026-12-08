@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 
 import { createMcpHttpApp, exchangeForApiCredential } from './http/app';
 import { loadHostedConfig, loadOrExit } from './config';
+import { log } from './log';
 import { startTelemetry } from './telemetry';
 import { TokenExchanger } from './auth/token-exchange';
 
@@ -45,9 +46,7 @@ const reaper = setInterval(() => app.reapIdleSessions(), 60_000);
 reaper.unref();
 
 httpServer.listen(config.port, () => {
-  process.stderr.write(
-    `Gremlin MCP server listening on :${config.port} as ${config.app.resourceUrl}\n`,
-  );
+  log.info('listening', { port: config.port, resource: config.app.resourceUrl });
 });
 
 async function shutdown(): Promise<void> {

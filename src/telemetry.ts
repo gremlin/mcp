@@ -26,6 +26,7 @@ import {
 } from '@opentelemetry/sdk-metrics';
 import { ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION } from '@opentelemetry/semantic-conventions';
 
+import { log, type LogLevel } from './log';
 import { SERVER_VERSION } from './server';
 
 export const SERVICE_NAME = 'gremlin-mcp';
@@ -57,7 +58,7 @@ export function startTelemetry(enabled: boolean): () => Promise<void> {
   if (!enabled || getBooleanFromEnv('OTEL_SDK_DISABLED')) return off;
 
   diag.setLogger(
-    stderrLogger(),
+    diagLogger(),
     diagLogLevelFromString(getStringFromEnv('OTEL_LOG_LEVEL')) ?? DEFAULT_LOG_LEVEL,
   );
 
@@ -121,19 +122,18 @@ function otlpExporter(): PushMetricExporter {
   return new OTLPProtobufMetricExporter();
 }
 
-/** Every level goes to stderr: in the stdio server, stdout carries the MCP protocol. */
-function stderrLogger(): DiagLogger {
+/** The SDK's diagnostics, through the server's log. The stock console logger writes to stdout. */
+function diagLogger(): DiagLogger {
   const at =
-    (level: string) =>
-    (message: string, ...args: unknown[]) => {
-      process.stderr.write(`OpenTelemetry ${level}: ${format(message, ...args)}\n`);
-    };
+    (level: LogLevel) =>
+    (message: string, ...args: unknown[]) =>
+      log[level](format(message, ...args), { logger: 'opentelemetry' });
   return {
     error: at('error'),
     warn: at('warn'),
     info: at('info'),
     debug: at('debug'),
-    verbose: at('verbose'),
+    verbose: at('debug'),
   };
 }
 

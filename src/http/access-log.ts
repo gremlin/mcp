@@ -18,7 +18,6 @@ export interface AccessLogContext {
 
 /** One line of the access log. Keys are snake_case for the log pipeline's sake. */
 export interface AccessLogEntry {
-  time: string;
   method: string;
   path: string;
   status: number;
@@ -50,13 +49,11 @@ export function accessLogEntry(
   res: ServerResponse,
   context: AccessLogContext,
   durationMs: number,
-  now: Date,
 ): AccessLogEntry {
   const path = (req.url ?? '/').split('?')[0];
   const protocolVersion = header(req.headers[PROTOCOL_VERSION_HEADER]);
   const userAgent = req.headers['user-agent'];
   return {
-    time: now.toISOString(),
     method: req.method ?? 'GET',
     path,
     status: res.statusCode,

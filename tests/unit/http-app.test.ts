@@ -844,7 +844,6 @@ describe('MCP HTTP app', () => {
         session: sessionId,
         user_agent: 'probe/1.0',
       });
-      expect(Date.parse(initialize.time)).not.toBeNaN();
       expect(initialize.duration_ms).toBeGreaterThanOrEqual(0);
       expect(initialize).not.toHaveProperty('aborted');
       expect(initialize).not.toHaveProperty('rejection');
