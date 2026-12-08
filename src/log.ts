@@ -6,35 +6,52 @@ export type LogFields = Record<string, unknown>;
 function errorFields(error: Error): LogFields {
   return {
     ...error,
-    type: error.name,
+    name: error.name,
     message: error.message,
     stack: error.stack,
   };
 }
 
-/** One record as a single line of JSON. Fields cannot overwrite `time`, `level` or `msg`. */
-export function formatRecord(level: LogLevel, msg: string, fields: LogFields, now: Date): string {
-  const head = { time: now.toISOString(), level, msg };
+/**
+ * One record as a single line of JSON, in the Logstash Logback encoder's shape that Gremlin's other
+ * services log in, so the same pipeline and Observe datasets read both. Fields cannot overwrite the
+ * envelope.
+ */
+export function formatRecord(
+  logger: string,
+  level: LogLevel,
+  message: string,
+  fields: LogFields,
+  now: Date,
+): string {
+  const head = {
+    '@timestamp': now.toISOString(),
+    '@version': '1',
+    level: level.toUpperCase(),
+    logger,
+    message,
+  };
   // Head first so it leads the line, and again last so a field cannot replace it.
   const record = { ...head, ...fields, ...head };
   return `${JSON.stringify(record, (_key, value: unknown) => (value instanceof Error ? errorFields(value) : value))}\n`;
 }
 
-function write(level: LogLevel) {
-  return (msg: string, fields: LogFields = {}): void => {
-    process.stderr.write(formatRecord(level, msg, fields, new Date()));
-  };
-}
+export type Logger = Record<LogLevel, (message: string, fields?: LogFields) => void>;
 
 /**
- * The server's only way to log.
+ * A logger whose records carry `name` as their `logger`.
  *
  * <p>Always stderr: in the stdio server, stdout carries the MCP protocol, and one stream for both
  * servers means no call site needs to know which one it is in.
  */
-export const log = {
-  debug: write('debug'),
-  info: write('info'),
-  warn: write('warn'),
-  error: write('error'),
-};
+export function logger(name: string): Logger {
+  const at =
+    (level: LogLevel) =>
+    (message: string, fields: LogFields = {}): void => {
+      process.stderr.write(formatRecord(name, level, message, fields, new Date()));
+    };
+  return { debug: at('debug'), info: at('info'), warn: at('warn'), error: at('error') };
+}
+
+/** The server's own log. */
+export const log = logger('gremlin-mcp');

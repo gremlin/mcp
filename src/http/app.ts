@@ -19,11 +19,11 @@ import {
   PROTECTED_RESOURCE_PATH,
 } from '../auth/protected-resource';
 import { GremlinApi, GremlinApiError } from '../client/gremlin';
-import { log } from '../log';
+import { log, logger } from '../log';
 import { createMcpMetrics, type RejectionReason, type SessionEndReason } from '../metrics';
 import { createGremlinMcpServer } from '../server';
 import { isRegisteredTool } from '../tools/index';
-import { accessLogEntry, type AccessLogContext, type AccessLogEntry } from './access-log';
+import { accessLogRequest, type AccessLogContext, type AccessLogRequest } from './access-log';
 import { isTrustedSource, SourceRateLimiter } from './source-limits';
 
 import type { HttpAppConfig } from '../config';
@@ -33,6 +33,8 @@ import type { McpServer } from '@modelcontextprotocol/server';
 const MCP_PATH = '/mcp';
 const HEALTH_PATH = '/healthz';
 const SESSION_HEADER = 'mcp-session-id';
+
+const accessLog = logger('gremlin-mcp.access');
 
 /**
  * One authenticated user's live MCP session.
@@ -245,10 +247,11 @@ export type ValidationOutcome =
  * cache allocated in its place. The security property is unchanged -- a leaked session id still
  * needs a credential resolving to the same user -- and it now survives rotation, which is the
  * whole point of having refresh tokens.
- *
  */
 export interface CredentialIdentity {
   subject: string;
+  /** Who the API says the user is. Absent when it could not say, and `subject` is a fingerprint. */
+  user?: { companyId: string; userId: string };
 }
 
 /**
@@ -288,7 +291,14 @@ export function exchangeForApiCredential(
 
     try {
       const self = await new GremlinApi(credential, serviceUrl).getSelf();
-      return { status: 'ok', identity: { subject: `${self.company_id}:${self.user_id}` }, credential };
+      return {
+        status: 'ok',
+        identity: {
+          subject: `${self.company_id}:${self.user_id}`,
+          user: { companyId: self.company_id, userId: self.user_id },
+        },
+        credential,
+      };
     } catch (error) {
       const status = error instanceof GremlinApiError ? error.statusCode : undefined;
       if (status === 401 || status === 403) {
@@ -322,7 +332,8 @@ export function createMcpHttpApp(
     createServerForCredential = (credential) => createGremlinMcpServer(credential, config.serviceUrl),
     validateCredential,
     reapCredentialCaches = () => {},
-    writeAccessLog = (entry) => log.info('request', { ...entry }),
+    writeAccessLog = (request) =>
+      accessLog.info(`${request.method} ${request.path} ${request.status_code}`, { request }),
   }: {
     config: HttpAppConfig;
     createServerForCredential?: ServerFactory;
@@ -330,7 +341,7 @@ export function createMcpHttpApp(
     /** Swept on the same tick as idle sessions; see {@link TokenExchanger.reapExpired}. */
     reapCredentialCaches?: () => void;
     /** One call per request when its response closes. Injectable so tests can read the lines. */
-    writeAccessLog?: (entry: AccessLogEntry) => void;
+    writeAccessLog?: (request: AccessLogRequest) => void;
   },
 ): McpHttpApp {
   const sessions = new Map<string, Session>();
@@ -446,6 +457,7 @@ export function createMcpHttpApp(
     }
 
     const token = bearerTokenFrom(req.headers.authorization);
+    if (token) context.authenticated = true;
 
     // No credential at all. This is the discovery bootstrap: Claude's first request looks exactly
     // like this, and the challenge below is the only thing that tells it an authorization server
@@ -508,7 +520,7 @@ export function createMcpHttpApp(
       return;
     }
     const { identity, credential } = outcome;
-    context.subject = identity.subject;
+    context.identity = identity;
 
     if (sessionId) {
       const existing = sessions.get(sessionId);
@@ -625,10 +637,11 @@ export function createMcpHttpApp(
     // Health checks are the load balancer polling every few seconds, and would drown everything else.
     const context: AccessLogContext = { source: sourceKey(req) };
     if (url.pathname !== HEALTH_PATH) {
-      const startedAt = performance.now();
-      // `close` rather than `finish`, so a client hanging up on a stream still gets a line.
+      const startedAt = new Date();
+      const startedAtMs = performance.now();
+      // `close` rather than `finish`, so a client hanging up on a stream still gets a record.
       res.once('close', () =>
-        writeAccessLog(accessLogEntry(req, res, context, performance.now() - startedAt)),
+        writeAccessLog(accessLogRequest(req, res, context, startedAt, performance.now() - startedAtMs)),
       );
     }
 

@@ -95,33 +95,41 @@ Under their
 Both servers write every log line to stderr as one JSON object. Stdout is left alone, since the
 stdio server speaks MCP over it.
 
+Records use the Logstash Logback envelope that Gremlin's other services log in:
+
 ```json
-{"time":"2026-12-08T22:42:28.107Z","level":"info","msg":"listening","port":8080,"resource":"https://mcp.gremlin.com"}
+{"@timestamp":"2026-12-08T23:34:47.054Z","@version":"1","level":"INFO","logger":"gremlin-mcp","message":"listening","port":8080,"resource":"https://mcp.gremlin.com"}
 ```
 
-Every record starts with `time` (ISO 8601, UTC), `level` (`debug`, `info`, `warn` or `error`) and
-`msg`. Other fields depend on the record. An error is written as an object with `type`, `message`,
-`stack` and any properties of its own, such as `statusCode`, so a stack trace never spans lines.
-OpenTelemetry's own diagnostics carry `"logger":"opentelemetry"` and follow `OTEL_LOG_LEVEL`.
+`level` is `DEBUG`, `INFO`, `WARN` or `ERROR`. `logger` is `gremlin-mcp`, `gremlin-mcp.access` for
+the access log, or `opentelemetry` for the SDK's own diagnostics, which follow `OTEL_LOG_LEVEL`. An
+error is written as an object with `name`, `message`, `stack` and any properties of its own, such as
+`statusCode`, so a stack trace never spans lines.
 
 ### Access log
 
-The hosted server writes one `info` record with `"msg":"request"` per HTTP request, when its
-response closes. It is always on and does not depend on `GREMLIN_MCP_ENABLE_TELEMETRY`. `/healthz` is
-not logged.
+The hosted server writes one `INFO` record per HTTP request, when its response closes. It is always
+on and does not depend on `GREMLIN_MCP_ENABLE_TELEMETRY`. `/healthz` is not logged.
 
 ```json
-{"time":"2026-12-08T22:42:28.278Z","level":"info","msg":"request","method":"POST","path":"/mcp","status":200,"duration_ms":5,"source":"203.0.113.9","subject":"1a2b:3c4d","session":"59576058-bcc8-4fd1-841f-1b031b225ef6","protocol_version":"2025-06-18","user_agent":"claude-user"}
+{"@timestamp":"2026-12-08T23:34:47.325Z","@version":"1","level":"INFO","logger":"gremlin-mcp.access","message":"POST /mcp 200","request":{"method":"POST","path":"/mcp","status_code":200,"latency":19,"start_time":"2026-12-08T23:34:47.306Z","source":"MCP_SERVER","source_version":"3.0.0","request_headers":{"user-agent":["Claude-User"],"x-forwarded-for":["198.51.100.23"]},"auth_type":"OAUTH_TOKEN","company_id":"c0ffee12","user_id":"u-4417","mcp_session_id":"19ee4fe4-817a-40a3-8ff2-00c2f67f2ce7","remote_address":"198.51.100.23"}}
 ```
+
+`request` uses the Gremlin API access log's key names wherever the meaning matches.
 
 | Field | Description |
 | --- | --- |
-| `method`, `path`, `status`, `duration_ms` | The request. `path` has no query string. `duration_ms` covers the whole response, so a stream's record arrives when the stream ends |
+| `method`, `path`, `status_code` | The request. `path` has no query string |
+| `latency` | Milliseconds until the response closed, so a stream's record arrives when the stream ends |
+| `start_time` | When the request arrived |
+| `source`, `source_version` | Always `MCP_SERVER`, and the server's version |
+| `request_headers` | `user-agent`, `mcp-protocol-version`, `origin` and `x-forwarded-for`, each as an array. No other header is logged |
+| `auth_type` | `OAUTH_TOKEN` when the request presented an access token |
+| `company_id`, `user_id` | Who the credential belongs to, once validated |
+| `credential_fingerprint` | Instead of the two above, when the API could not say who the credential belongs to |
+| `access_denied_reason` | Why the request was refused, from the `gremlin.mcp.rejection.reason` values above |
+| `mcp_session_id` | The MCP session id, presented or newly created |
+| `remote_address` | The caller's address, as used for rate limiting: the rightmost globally-routable `X-Forwarded-For` hop, else the socket address, else `unattributed` |
 | `aborted` | `true` when the response closed before it was fully sent, e.g. the client hung up |
-| `source` | The caller's address, as used for rate limiting: the rightmost globally-routable `X-Forwarded-For` hop, else the socket address, else `unattributed` |
-| `subject` | `<company id>:<user id>` once the credential is validated, or a credential fingerprint if the API could not say who it is |
-| `session` | The MCP session id, presented or newly created |
-| `rejection` | Why the request was refused, from the `gremlin.mcp.rejection.reason` values above |
-| `protocol_version`, `user_agent` | From the `MCP-Protocol-Version` and `User-Agent` headers |
 
 Absent fields are omitted. Tokens are never logged.

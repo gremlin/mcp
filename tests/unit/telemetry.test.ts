@@ -152,9 +152,9 @@ describe('startTelemetry', () => {
 
     expect(stderrRecords(stderr)).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ level: 'warn', msg: expect.stringContaining('Unsupported OTLP protocol "grpc"') }),
-        expect.objectContaining({ level: 'info', msg: 'probe', logger: 'opentelemetry' }),
-        expect.objectContaining({ level: 'debug', msg: 'probe', logger: 'opentelemetry' }),
+        expect.objectContaining({ level: 'WARN', message: expect.stringContaining('Unsupported OTLP protocol "grpc"') }),
+        expect.objectContaining({ level: 'INFO', message: 'probe', logger: 'opentelemetry' }),
+        expect.objectContaining({ level: 'DEBUG', message: 'probe', logger: 'opentelemetry' }),
       ]),
     );
     expect(stdout).not.toHaveBeenCalledWith(expect.stringContaining('probe'));

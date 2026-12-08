@@ -26,7 +26,7 @@ import {
 } from '@opentelemetry/sdk-metrics';
 import { ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION } from '@opentelemetry/semantic-conventions';
 
-import { log, type LogLevel } from './log';
+import { logger, type LogLevel } from './log';
 import { SERVER_VERSION } from './server';
 
 export const SERVICE_NAME = 'gremlin-mcp';
@@ -124,10 +124,11 @@ function otlpExporter(): PushMetricExporter {
 
 /** The SDK's diagnostics, through the server's log. The stock console logger writes to stdout. */
 function diagLogger(): DiagLogger {
+  const log = logger('opentelemetry');
   const at =
     (level: LogLevel) =>
     (message: string, ...args: unknown[]) =>
-      log[level](format(message, ...args), { logger: 'opentelemetry' });
+      log[level](format(message, ...args));
   return {
     error: at('error'),
     warn: at('warn'),

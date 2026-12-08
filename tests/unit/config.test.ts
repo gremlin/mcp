@@ -254,7 +254,7 @@ describe('loadOrExit', () => {
     expect(() => loadOrExit(loadStdioConfig)).toThrow('exited');
     expect(exit).toHaveBeenCalledWith(1);
     expect(stderrRecords(stderr)).toEqual([
-      expect.objectContaining({ level: 'error', problems: ['GREMLIN_API_KEY is required'] }),
+      expect.objectContaining({ level: 'ERROR', problems: ['GREMLIN_API_KEY is required'] }),
     ]);
   });
 
@@ -265,7 +265,7 @@ describe('loadOrExit', () => {
 
     expect(loadOrExit(loadStdioConfig).apiKey).toBe('key');
     expect(stderrRecords(stderr)).toEqual([
-      expect.objectContaining({ level: 'warn', msg: expect.stringMatching(/^GREMLIN_MCP_ENABLE_TELEMETRY/) }),
+      expect.objectContaining({ level: 'WARN', message: expect.stringMatching(/^GREMLIN_MCP_ENABLE_TELEMETRY/) }),
     ]);
   });
 });

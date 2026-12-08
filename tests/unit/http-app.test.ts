@@ -9,7 +9,7 @@ import {
   type ServerFactory,
   type ValidationOutcome,
 } from '../../src/http/app';
-import type { AccessLogEntry } from '../../src/http/access-log';
+import type { AccessLogRequest } from '../../src/http/access-log';
 import { PROTECTED_RESOURCE_PATH } from '../../src/auth/protected-resource';
 import { DEFAULT_SERVICE_URL, loadHostedConfig, type Env } from '../../src/config';
 
@@ -74,7 +74,7 @@ async function startApp(
     GREMLIN_MCP_OAUTH_CLIENT_SECRET: 'test-secret',
     ...env,
   });
-  const accessLog: AccessLogEntry[] = [];
+  const accessLog: AccessLogRequest[] = [];
   const app = createMcpHttpApp({
     config: config.app,
     ...(factory ? { createServerForCredential: factory } : {}),
@@ -816,8 +816,14 @@ describe('MCP HTTP app', () => {
     });
   });
   describe('access log', () => {
+    /** Validates every token as the same known user, the way the real validator does. */
+    const knownUser: CredentialValidator = async () => ({
+      ...ok('company-1:user-1'),
+      identity: { subject: 'company-1:user-1', user: { companyId: 'company-1', userId: 'user-1' } },
+    });
+
     it('attributes each request to its caller, user and session', async () => {
-      harness = await startApp();
+      harness = await startApp(undefined, knownUser);
 
       const response = await fetch(`${harness.origin}/mcp`, {
         method: 'POST',
@@ -838,16 +844,31 @@ describe('MCP HTTP app', () => {
       expect(initialize).toMatchObject({
         method: 'POST',
         path: '/mcp',
-        status: 200,
-        source: '203.0.113.9',
-        subject: `subject-for-${TOKEN_A}`,
-        session: sessionId,
-        user_agent: 'probe/1.0',
+        status_code: 200,
+        source: 'MCP_SERVER',
+        auth_type: 'OAUTH_TOKEN',
+        company_id: 'company-1',
+        user_id: 'user-1',
+        mcp_session_id: sessionId,
+        remote_address: '203.0.113.9',
+        request_headers: { 'user-agent': ['probe/1.0'], 'x-forwarded-for': ['203.0.113.9'] },
       });
-      expect(initialize.duration_ms).toBeGreaterThanOrEqual(0);
+      expect(initialize.latency).toBeGreaterThanOrEqual(0);
+      expect(Date.parse(initialize.start_time)).not.toBeNaN();
       expect(initialize).not.toHaveProperty('aborted');
-      expect(initialize).not.toHaveProperty('rejection');
-      expect(closed).toMatchObject({ method: 'DELETE', status: 200, session: sessionId });
+      expect(initialize).not.toHaveProperty('access_denied_reason');
+      expect(initialize).not.toHaveProperty('credential_fingerprint');
+      expect(closed).toMatchObject({ method: 'DELETE', status_code: 200, mcp_session_id: sessionId });
+    });
+
+    it('falls back to the credential fingerprint when the API cannot say who the user is', async () => {
+      harness = await startApp(undefined, async () => ok('fingerprint-1'));
+
+      await (await mcpRequest(harness.origin, { token: TOKEN_A })).text();
+
+      const [entry] = await harness.accessLogOnceWritten(1);
+      expect(entry).toMatchObject({ credential_fingerprint: 'fingerprint-1' });
+      expect(entry).not.toHaveProperty('company_id');
     });
 
     it('records why a request was refused', async () => {
@@ -857,9 +878,16 @@ describe('MCP HTTP app', () => {
       await (await mcpRequest(harness.origin, { token: TOKEN_A })).text();
 
       const entries = await harness.accessLogOnceWritten(2);
-      expect(entries.map(({ status, rejection, subject }) => ({ status, rejection, subject }))).toEqual([
-        { status: 401, rejection: 'no_token', subject: undefined },
-        { status: 401, rejection: 'invalid_token', subject: undefined },
+      expect(
+        entries.map(({ status_code, access_denied_reason, auth_type, company_id }) => ({
+          status_code,
+          access_denied_reason,
+          auth_type,
+          company_id,
+        })),
+      ).toEqual([
+        { status_code: 401, access_denied_reason: 'no_token', auth_type: undefined, company_id: undefined },
+        { status_code: 401, access_denied_reason: 'invalid_token', auth_type: 'OAUTH_TOKEN', company_id: undefined },
       ]);
     });
 
@@ -894,7 +922,7 @@ describe('MCP HTTP app', () => {
       gated.release();
 
       const entries = await harness.accessLogOnceWritten(3);
-      expect(entries[2]).toMatchObject({ session: sessionId, aborted: true });
+      expect(entries[2]).toMatchObject({ mcp_session_id: sessionId, aborted: true });
     });
 
     it('leaves health checks out', async () => {
@@ -904,8 +932,8 @@ describe('MCP HTTP app', () => {
       await (await fetch(`${harness.origin}/nope`)).text();
 
       const entries = await harness.accessLogOnceWritten(1);
-      expect(entries.map(({ path, status, source }) => ({ path, status, source }))).toEqual([
-        { path: '/nope', status: 404, source: 'unattributed' },
+      expect(entries.map(({ path, status_code, remote_address }) => ({ path, status_code, remote_address }))).toEqual([
+        { path: '/nope', status_code: 404, remote_address: 'unattributed' },
       ]);
     });
   });

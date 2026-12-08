@@ -1,69 +1,95 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
 import type { RejectionReason } from '../metrics';
+import { SERVER_VERSION } from '../server';
+
+import type { CredentialIdentity } from './app';
 
 /**
  * What the request handler learned about a request, filled in as it goes.
  *
- * <p>Mutated rather than returned because a request can end on any of a dozen paths, and the line
+ * <p>Mutated rather than returned because a request can end on any of a dozen paths, and the record
  * is written when the response closes, not where the handler returns.
  */
 export interface AccessLogContext {
+  /** The caller's address, as rate limiting resolves it. */
   source: string;
-  /** Who the credential belongs to; see `CredentialIdentity`. Never the token. */
-  subject?: string;
+  /** Set once the request presents an OAuth access token. */
+  authenticated?: true;
+  identity?: CredentialIdentity;
   rejection?: RejectionReason;
   session?: string;
-}
-
-/** One line of the access log. Keys are snake_case for the log pipeline's sake. */
-export interface AccessLogEntry {
-  method: string;
-  path: string;
-  status: number;
-  duration_ms: number;
-  /** The response closed before it was fully sent, e.g. the client hung up on a stream. */
-  aborted?: true;
-  source: string;
-  subject?: string;
-  session?: string;
-  rejection?: RejectionReason;
-  protocol_version?: string;
-  user_agent?: string;
-}
-
-const PROTOCOL_VERSION_HEADER = 'mcp-protocol-version';
-
-function header(value: string | string[] | undefined): string | undefined {
-  return Array.isArray(value) ? value[0] : value;
 }
 
 /**
- * The access log entry for a request whose response has closed.
+ * The `request` object of an access log record.
+ *
+ * <p>Keys match the Gremlin API's `AccessLogFilter` records wherever the meaning does, so one
+ * Observe dataset reads both. The rest are this server's own.
+ */
+export interface AccessLogRequest {
+  method: string;
+  path: string;
+  status_code: number;
+  /** Milliseconds. */
+  latency: number;
+  start_time: string;
+  source: 'MCP_SERVER';
+  source_version: string;
+  request_headers: Record<string, string[]>;
+  auth_type?: 'OAUTH_TOKEN';
+  company_id?: string;
+  user_id?: string;
+  /** Who the session is bound to when the API could not say who the user is. */
+  credential_fingerprint?: string;
+  access_denied_reason?: RejectionReason;
+  mcp_session_id?: string;
+  remote_address: string;
+  /** The response closed before it was fully sent, e.g. the client hung up on a stream. */
+  aborted?: true;
+}
+
+/** The only headers logged. Never `authorization`, which carries the token. */
+const LOGGED_HEADERS = ['user-agent', 'mcp-protocol-version', 'origin', 'x-forwarded-for'];
+
+function loggedHeaders(req: IncomingMessage): Record<string, string[]> {
+  const logged: Record<string, string[]> = {};
+  for (const name of LOGGED_HEADERS) {
+    const value = req.headers[name];
+    if (value !== undefined) logged[name] = Array.isArray(value) ? value : [value];
+  }
+  return logged;
+}
+
+/**
+ * The access log record for a request whose response has closed.
  *
  * <p>The query string is dropped: nothing we serve reads one, and it is the usual place for a
  * caller to put something that should not land in a log.
  */
-export function accessLogEntry(
+export function accessLogRequest(
   req: IncomingMessage,
   res: ServerResponse,
   context: AccessLogContext,
+  startedAt: Date,
   durationMs: number,
-): AccessLogEntry {
-  const path = (req.url ?? '/').split('?')[0];
-  const protocolVersion = header(req.headers[PROTOCOL_VERSION_HEADER]);
-  const userAgent = req.headers['user-agent'];
+): AccessLogRequest {
+  const user = context.identity?.user;
   return {
     method: req.method ?? 'GET',
-    path,
-    status: res.statusCode,
-    duration_ms: Math.round(durationMs),
+    path: (req.url ?? '/').split('?')[0],
+    status_code: res.statusCode,
+    latency: Math.round(durationMs),
+    start_time: startedAt.toISOString(),
+    source: 'MCP_SERVER',
+    source_version: SERVER_VERSION,
+    request_headers: loggedHeaders(req),
+    ...(context.authenticated && { auth_type: 'OAUTH_TOKEN' }),
+    ...(user && { company_id: user.companyId, user_id: user.userId }),
+    ...(context.identity && !user && { credential_fingerprint: context.identity.subject }),
+    ...(context.rejection && { access_denied_reason: context.rejection }),
+    ...(context.session && { mcp_session_id: context.session }),
+    remote_address: context.source,
     ...(!res.writableFinished && { aborted: true }),
-    source: context.source,
-    ...(context.subject && { subject: context.subject }),
-    ...(context.session && { session: context.session }),
-    ...(context.rejection && { rejection: context.rejection }),
-    ...(protocolVersion && { protocol_version: protocolVersion }),
-    ...(userAgent && { user_agent: userAgent }),
   };
 }
