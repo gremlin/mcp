@@ -22,6 +22,7 @@ import { GremlinApi, GremlinApiError } from '../client/gremlin';
 import { createMcpMetrics, type RejectionReason, type SessionEndReason } from '../metrics';
 import { createGremlinMcpServer } from '../server';
 import { isRegisteredTool } from '../tools/index';
+import { accessLogEntry, type AccessLogContext, type AccessLogEntry } from './access-log';
 import { isTrustedSource, SourceRateLimiter } from './source-limits';
 
 import type { HttpAppConfig } from '../config';
@@ -320,12 +321,15 @@ export function createMcpHttpApp(
     createServerForCredential = (credential) => createGremlinMcpServer(credential, config.serviceUrl),
     validateCredential,
     reapCredentialCaches = () => {},
+    writeAccessLog = (entry) => process.stdout.write(`${JSON.stringify(entry)}\n`),
   }: {
     config: HttpAppConfig;
     createServerForCredential?: ServerFactory;
     validateCredential: CredentialValidator;
     /** Swept on the same tick as idle sessions; see {@link TokenExchanger.reapExpired}. */
     reapCredentialCaches?: () => void;
+    /** One call per request when its response closes. Injectable so tests can read the lines. */
+    writeAccessLog?: (entry: AccessLogEntry) => void;
   },
 ): McpHttpApp {
   const sessions = new Map<string, Session>();
@@ -419,10 +423,16 @@ export function createMcpHttpApp(
     }
   }
 
-  async function handleMcpRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const source = sourceKey(req);
-    const reject = (reason: RejectionReason) =>
+  async function handleMcpRequest(
+    req: IncomingMessage,
+    res: ServerResponse,
+    log: AccessLogContext,
+  ): Promise<void> {
+    const { source } = log;
+    const reject = (reason: RejectionReason) => {
+      log.rejection = reason;
       telemetry.rejected(reason, isTrustedSource(trustedSources, source));
+    };
 
     if (!originIsAcceptable(req, config.allowedOrigins)) {
       reject('origin_rejected');
@@ -449,6 +459,7 @@ export function createMcpHttpApp(
     // rather than one per request. The session binds to the subject that comes back.
     const fingerprint = credentialFingerprint(oauthCredential(token));
     const sessionId = sessionIdFrom(req);
+    log.session = sessionId;
 
     const outcome = await identify(token, fingerprint, source);
     if (outcome.status === 'throttled') {
@@ -496,6 +507,7 @@ export function createMcpHttpApp(
       return;
     }
     const { identity, credential } = outcome;
+    log.subject = identity.subject;
 
     if (sessionId) {
       const existing = sessions.get(sessionId);
@@ -582,6 +594,8 @@ export function createMcpHttpApp(
     const transport = new NodeStreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
       onsessioninitialized: (id: string) => {
+        // The id the initialize created, so the request that opened a session is attributable to it.
+        log.session = id;
         sessions.set(id, {
           transport,
           subject: identity.subject,
@@ -609,6 +623,16 @@ export function createMcpHttpApp(
   function handle(req: IncomingMessage, res: ServerResponse): void {
     const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
 
+    // Health checks are the load balancer polling every few seconds, and would drown everything else.
+    const log: AccessLogContext = { source: sourceKey(req) };
+    if (url.pathname !== HEALTH_PATH) {
+      const startedAt = performance.now();
+      // `close` rather than `finish`, so a client hanging up on a stream still gets a line.
+      res.once('close', () =>
+        writeAccessLog(accessLogEntry(req, res, log, performance.now() - startedAt, new Date())),
+      );
+    }
+
     // Public by definition and fetched cross-origin: this document is how a client finds out how
     // to authenticate, so requiring authentication to read it would be circular.
     if (url.pathname === PROTECTED_RESOURCE_PATH) {
@@ -635,7 +659,7 @@ export function createMcpHttpApp(
       return;
     }
 
-    handleMcpRequest(req, res).catch((error: unknown) => {
+    handleMcpRequest(req, res, log).catch((error: unknown) => {
       process.stderr.write(
         `MCP request failed: ${error instanceof Error ? error.stack : String(error)}\n`,
       );

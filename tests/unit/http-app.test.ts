@@ -9,6 +9,7 @@ import {
   type ServerFactory,
   type ValidationOutcome,
 } from '../../src/http/app';
+import type { AccessLogEntry } from '../../src/http/access-log';
 import { PROTECTED_RESOURCE_PATH } from '../../src/auth/protected-resource';
 import { DEFAULT_SERVICE_URL, loadHostedConfig, type Env } from '../../src/config';
 
@@ -73,10 +74,12 @@ async function startApp(
     GREMLIN_MCP_OAUTH_CLIENT_SECRET: 'test-secret',
     ...env,
   });
+  const accessLog: AccessLogEntry[] = [];
   const app = createMcpHttpApp({
     config: config.app,
     ...(factory ? { createServerForCredential: factory } : {}),
     validateCredential,
+    writeAccessLog: (entry) => accessLog.push(entry),
   });
   const server: Server = createServer((req, res) => app.handle(req, res));
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -85,6 +88,13 @@ async function startApp(
   return {
     app,
     origin: `http://127.0.0.1:${port}`,
+    /** The access log so far. Lines are written as responses close, which can trail the fetch. */
+    async accessLogOnceWritten(count: number) {
+      for (let i = 0; i < 100 && accessLog.length < count; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      return accessLog;
+    },
     /** Settles when the response to the next request the server receives has closed. */
     nextResponseClosed: () =>
       new Promise<void>((resolve) => server.once('request', (_req, res) => res.once('close', () => resolve()))),
@@ -805,6 +815,102 @@ describe('MCP HTTP app', () => {
       expect(await sessionEnds()).toEqual([{ reason: 'closed', count: 1 }]);
     });
   });
+  describe('access log', () => {
+    it('attributes each request to its caller, user and session', async () => {
+      harness = await startApp();
+
+      const response = await fetch(`${harness.origin}/mcp`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json, text/event-stream',
+          Authorization: `Bearer ${TOKEN_A}`,
+          'X-Forwarded-For': '203.0.113.9',
+          'User-Agent': 'probe/1.0',
+        },
+        body: JSON.stringify(INITIALIZE),
+      });
+      await response.text();
+      const sessionId = response.headers.get('mcp-session-id')!;
+      await (await deleteSession(harness.origin, sessionId)).text();
+
+      const [initialize, closed] = await harness.accessLogOnceWritten(2);
+      expect(initialize).toMatchObject({
+        method: 'POST',
+        path: '/mcp',
+        status: 200,
+        source: '203.0.113.9',
+        subject: `subject-for-${TOKEN_A}`,
+        session: sessionId,
+        user_agent: 'probe/1.0',
+      });
+      expect(Date.parse(initialize.time)).not.toBeNaN();
+      expect(initialize.duration_ms).toBeGreaterThanOrEqual(0);
+      expect(initialize).not.toHaveProperty('aborted');
+      expect(initialize).not.toHaveProperty('rejection');
+      expect(closed).toMatchObject({ method: 'DELETE', status: 200, session: sessionId });
+    });
+
+    it('records why a request was refused', async () => {
+      harness = await startApp(undefined, async () => ({ status: 'invalid' }));
+
+      await (await mcpRequest(harness.origin, {})).text();
+      await (await mcpRequest(harness.origin, { token: TOKEN_A })).text();
+
+      const entries = await harness.accessLogOnceWritten(2);
+      expect(entries.map(({ status, rejection, subject }) => ({ status, rejection, subject }))).toEqual([
+        { status: 401, rejection: 'no_token', subject: undefined },
+        { status: 401, rejection: 'invalid_token', subject: undefined },
+      ]);
+    });
+
+    it('never writes the token', async () => {
+      harness = await startApp(undefined, async () => ({ status: 'invalid' }));
+
+      await (await fetch(`${harness.origin}/mcp?access_token=${TOKEN_B}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${TOKEN_A}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(INITIALIZE),
+      })).text();
+
+      const [entry] = await harness.accessLogOnceWritten(1);
+      expect(entry.path).toBe('/mcp');
+      expect(JSON.stringify(entry)).not.toContain(TOKEN_A);
+      expect(JSON.stringify(entry)).not.toContain(TOKEN_B);
+    });
+
+    it('marks a response the client hung up on', async () => {
+      const gated = gatedServer();
+      harness = await startApp(() => gated.server);
+      const sessionId = await openSession(harness.origin);
+
+      const aborter = new AbortController();
+      const closed = harness.nextResponseClosed();
+      const call = mcpRequest(harness.origin, { token: TOKEN_A, sessionId, body: callWait, signal: aborter.signal });
+      await gated.started;
+      aborter.abort();
+      await call.catch(() => undefined);
+      // Released only once the server has seen the client go, or the tool can win the race.
+      await closed;
+      gated.release();
+
+      const entries = await harness.accessLogOnceWritten(3);
+      expect(entries[2]).toMatchObject({ session: sessionId, aborted: true });
+    });
+
+    it('leaves health checks out', async () => {
+      harness = await startApp();
+
+      await (await fetch(`${harness.origin}/healthz`)).text();
+      await (await fetch(`${harness.origin}/nope`)).text();
+
+      const entries = await harness.accessLogOnceWritten(1);
+      expect(entries.map(({ path, status, source }) => ({ path, status, source }))).toEqual([
+        { path: '/nope', status: 404, source: 'unattributed' },
+      ]);
+    });
+  });
+
   describe('elicitation on a session', () => {
     /** A server whose one tool, `confirm`, asks the client and reports what it answered. */
     function confirmingServer(): McpServer {

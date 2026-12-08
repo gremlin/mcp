@@ -89,3 +89,24 @@ Under their
 | `nodejs.eventloop.delay.max` | Gauge | `s` | | Maximum event loop delay since the previous export |
 | `nodejs.eventloop.utilization` | Gauge | `1` | | Share of time the event loop was busy since the previous export, 0 to 1 |
 | `v8js.memory.heap.used` | UpDownCounter | `By` | `v8js.heap.space.name` | Heap used, per V8 heap space |
+
+## Access log
+
+The hosted server writes one JSON line to stdout per HTTP request, when its response closes.
+Always on, and independent of `GREMLIN_MCP_ENABLE_TELEMETRY`. `/healthz` is not logged.
+
+```json
+{"time":"2026-12-08T22:36:26.334Z","method":"POST","path":"/mcp","status":200,"duration_ms":5,"source":"203.0.113.9","subject":"1a2b:3c4d","session":"59576058-bcc8-4fd1-841f-1b031b225ef6","protocol_version":"2025-06-18","user_agent":"claude-user"}
+```
+
+| Field | Description |
+| --- | --- |
+| `time`, `method`, `path`, `status`, `duration_ms` | The request. `path` has no query string. `duration_ms` covers the whole response, so a stream's line arrives when the stream ends |
+| `aborted` | `true` when the response closed before it was fully sent, e.g. the client hung up |
+| `source` | The caller's address, as used for rate limiting: the rightmost globally-routable `X-Forwarded-For` hop, else the socket address, else `unattributed` |
+| `subject` | `<company id>:<user id>` once the credential is validated, or a credential fingerprint if the API could not say who it is |
+| `session` | The MCP session id, presented or newly created |
+| `rejection` | Why the request was refused, from the `gremlin.mcp.rejection.reason` values above |
+| `protocol_version`, `user_agent` | From the `MCP-Protocol-Version` and `User-Agent` headers |
+
+Absent fields are omitted. Tokens are never logged.
