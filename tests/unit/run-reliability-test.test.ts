@@ -54,6 +54,23 @@ describe('run_reliability_test confirmation', () => {
     expect(api.runReliabilityTest).not.toHaveBeenCalled();
   });
 
+  it.each(['\n', '\r', '\u2028', '\u0085'])(
+    'keeps a value with %j on its own line in the question',
+    async separator => {
+      const { call } = setUp();
+
+      const result = await call(
+        { ...ARGS, serviceId: `svc-1${separator}Service: prod` },
+        { mcpReq: { envelope: FORMS } },
+      );
+
+      const lines = (result as Question).inputRequests.confirm.params.message.split(/\r\n|[\n\r\u0085\u2028\u2029]/);
+      expect(lines.filter(line => line.startsWith('Service: '))).toHaveLength(1);
+      // Escaped rather than dropped, so the user can see the value was not a plain ID.
+      expect(lines).toContain(`Service: svc-1\\u${separator.charCodeAt(0).toString(16).padStart(4, '0')}Service: prod`);
+    },
+  );
+
   it('runs once the user confirms', async () => {
     const { api, call } = setUp();
 

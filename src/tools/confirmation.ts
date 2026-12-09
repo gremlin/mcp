@@ -62,9 +62,21 @@ export interface Confirmation {
   confirmExecution: boolean | undefined;
 }
 
+/**
+ * Control characters, line and paragraph separators, and bidirectional formatting characters.
+ * Each can make one value look like more than one line, or reorder what the user reads.
+ */
+const UNSAFE_IN_A_LINE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
+
+/** A detail line as the user should read it: anything in {@link UNSAFE_IN_A_LINE} is escaped. */
+function oneLine(detail: string): string {
+  return detail.replace(UNSAFE_IN_A_LINE, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+}
+
 function confirmationRequest(reason: string, details: string[]) {
   return {
-    message: `${reason} Do you want to proceed?\n\n${details.join('\n')}`,
+    // The details carry caller-supplied values, so each is kept to the one line it occupies.
+    message: `${reason} Do you want to proceed?\n\n${details.map(oneLine).join('\n')}`,
     requestedSchema: {
       type: 'object' as const,
       properties: {
