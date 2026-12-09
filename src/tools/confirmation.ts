@@ -68,9 +68,15 @@ export interface Confirmation {
  */
 const UNSAFE_IN_A_LINE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
 
-/** A detail line as the user should read it: anything in {@link UNSAFE_IN_A_LINE} is escaped. */
-function oneLine(detail: string): string {
-  return detail.replace(UNSAFE_IN_A_LINE, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+/**
+ * Text as the user should read it, on one line: anything in {@link UNSAFE_IN_A_LINE} becomes a
+ * `\\uXXXX` escape. A backslash is doubled first, so a value that already holds the text of an
+ * escape still reads differently from the character that escape names.
+ */
+function oneLine(text: string): string {
+  return text
+    .replace(/\\/g, '\\\\')
+    .replace(UNSAFE_IN_A_LINE, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 }
 
 function confirmationRequest(reason: string, details: string[]) {

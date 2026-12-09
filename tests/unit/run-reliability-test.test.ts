@@ -71,6 +71,15 @@ describe('run_reliability_test confirmation', () => {
     },
   );
 
+  it('shows a literal escape sequence differently from the character it names', async () => {
+    const { call } = setUp();
+    const messageFor = async (serviceId: string) =>
+      ((await call({ ...ARGS, serviceId }, { mcpReq: { envelope: FORMS } })) as Question).inputRequests.confirm.params
+        .message;
+
+    expect(await messageFor('svc-1\\u000a')).not.toBe(await messageFor('svc-1\n'));
+  });
+
   it('runs once the user confirms', async () => {
     const { api, call } = setUp();
 
