@@ -136,11 +136,12 @@ export function confirmBeforeRunning(
   // retry with it and run the call anyway.
   if (!asksForms(ctx?.mcpReq?.envelope?.[CLIENT_CAPABILITIES_META_KEY])) {
     if (confirmExecution) return undefined;
-    // Fixable by the caller: pass confirmExecution: true instead of relying on elicitation.
+    // Fixable by the caller, but only with the user's say-so: the flag is not consent by itself.
     throw new GremlinApiError(
       `Cannot confirm execution of ${subject}: the MCP client does not support ` +
         `interactive prompts (elicitation). ${reason} ` +
-        `Pass confirmExecution: true to bypass the prompt and proceed directly.`,
+        `Ask the user to approve this exact call. Only if they agree, call it again with ` +
+        `confirmExecution: true.`,
       { isInputError: true },
     );
   }

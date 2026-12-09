@@ -13,7 +13,7 @@ exports[`client-visible MCP surface > answers a _RUN endpoint from a client with
     },
     "content": [
       {
-        "text": "Cannot confirm execution of POST /reliability-tests/rt-1/runs: the MCP client does not support interactive prompts (elicitation). This endpoint requires the RELIABILITY_TESTS_RUN privilege(s), which can trigger live chaos experiments. Pass confirmExecution: true to bypass the prompt and proceed directly.",
+        "text": "Cannot confirm execution of POST /reliability-tests/rt-1/runs: the MCP client does not support interactive prompts (elicitation). This endpoint requires the RELIABILITY_TESTS_RUN privilege(s), which can trigger live chaos experiments. Ask the user to approve this exact call. Only if they agree, call it again with confirmExecution: true.",
         "type": "text",
       },
     ],

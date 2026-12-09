@@ -232,7 +232,7 @@ describe('API tool handlers — privilege elicitation', () => {
     if (asks) {
       expect(isInputRequiredResult(await result)).toBe(true);
     } else {
-      await expect(result).rejects.toThrow('Pass confirmExecution: true');
+      await expect(result).rejects.toThrow('Only if they agree, call it again with confirmExecution: true');
     }
     expect(mockApi.execute).not.toHaveBeenCalled();
   });

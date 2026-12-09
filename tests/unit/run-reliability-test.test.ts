@@ -112,12 +112,13 @@ describe('run_reliability_test confirmation', () => {
     expect(api.runReliabilityTest).not.toHaveBeenCalled();
   });
 
-  it('tells a client that cannot show the question to pass confirmExecution', async () => {
+  it('tells a client that cannot show the question to get approval before passing confirmExecution', async () => {
     const { api, call } = setUp();
 
-    await expect(call(ARGS, { mcpReq: { envelope: NO_FORMS } })).rejects.toThrow(
-      'Cannot confirm execution of reliability test rt-1',
-    );
+    const error = await call(ARGS, { mcpReq: { envelope: NO_FORMS } }).catch((e: unknown) => e);
+
+    expect(error instanceof Error && error.message).toContain('Cannot confirm execution of reliability test rt-1');
+    expect(error instanceof Error && error.message).toContain('Ask the user to approve this exact call');
     expect(api.runReliabilityTest).not.toHaveBeenCalled();
   });
 
