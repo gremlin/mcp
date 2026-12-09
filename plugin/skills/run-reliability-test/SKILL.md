@@ -20,12 +20,19 @@ is safe to run, make sure the user knows exactly what will run, then run it.
 
 Make these calls together:
 
-- `get_pending_test_runs`: if a test is already queued or running for the service, tell the user
-  and stop. The run would be refused.
-- `get_service_status_checks`: if the service has none, tell the user that nothing will halt the
-  test if the service degrades, and ask whether to go ahead.
-- `get_service_dependencies`: if the test targets a dependency marked `isSpof`, say plainly that
-  failing it is expected to take the service down.
+- `get_pending_test_runs`: tests queued for the service that have not started yet.
+- `get_reliability_experiments` with the `serviceId` and `teamId`, no `testId`, and `limit` 1: the
+  service's latest run, whichever test it was. If it has no end time yet, a test is still running.
+- `get_service_status_checks`: the checks that halt a test when the service degrades.
+- `get_service_dependencies`: which dependencies are single points of failure (`isSpof`).
+
+Then:
+
+- If a test is queued or still running, tell the user and stop. The run would be refused.
+- If the service has no status checks, tell the user that nothing will halt the test if the
+  service degrades, and ask whether to go ahead.
+- If the test targets a dependency marked `isSpof`, say plainly that failing it is expected to take
+  the service down.
 
 ## 3. Run it
 
@@ -41,9 +48,12 @@ has declined.
 
 ## 4. Follow up
 
-- When the run starts, report its `guid` and the scenario's status. Tests take several minutes.
+- When the run starts, report its `guid` and the scenario's status, and keep the `guid`: it is how
+  you find this run again. Tests take several minutes.
 - When the user asks how it is going, call `get_reliability_experiments` with the test's `testId`
-  and `dependencyId` and `limit` 1. Check when asked rather than polling repeatedly.
+  and `dependencyId` and a `limit` of 5, and pick the run with that `guid`. A newer run of the same
+  test may have started since, so don't assume the latest run is this one. If the `guid` isn't in
+  the results, ask for more. Check when asked rather than polling repeatedly.
 - When it finishes, report whether it passed and, if it failed, the diagnosis summary when there is
   one.
 
