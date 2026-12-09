@@ -379,6 +379,15 @@ describe('GremlinApi puts each caller-supplied ID in one path segment', () => {
     expect(requested.pathname).toBe(`/v1${route.replace('{}', 'a%2Fb%3Fc%23d')}`);
   });
 
+  it.each(CALLS)('%s refuses an ID with an unpaired surrogate as an input error naming it', async (_name, call) => {
+    const error = await call(api, 'svc-\ud800').catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(GremlinApiError);
+    expect((error as GremlinApiError).isInputError).toBe(true);
+    expect((error as GremlinApiError).message).toMatch(/^\w+ cannot be encoded as a URL path segment/);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it.each(CALLS.flatMap(([name, call]) => ['.', '..'].map(id => [name, id, call] as const)))(
     '%s refuses an ID of %j without sending anything',
     async (_name, id, call) => {

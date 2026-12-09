@@ -268,11 +268,19 @@ export function assertRequiredParams(isValid: boolean, message: string): void {
 /**
  * A caller-supplied ID as one path segment. Encoded so a `/`, `?` or `#` in it stays inside the
  * segment, and refused as `.` or `..`, which encoding leaves alone and the URL parser would resolve
- * into a different route.
+ * into a different route. Also refused when it cannot be encoded at all: an unpaired UTF-16
+ * surrogate, which a JSON string can carry, makes encodeURIComponent throw a bare URIError.
  */
 export function pathSegment(name: string, value: string): string {
   assertRequiredParams(value !== '.' && value !== '..', `${name} cannot be "${value}".`);
-  return encodeURIComponent(value);
+  try {
+    return encodeURIComponent(value);
+  } catch {
+    throw new GremlinApiError(
+      `${name} cannot be encoded as a URL path segment: it contains an unpaired surrogate.`,
+      { isInputError: true },
+    );
+  }
 }
 
 function toRequestUrl(serviceUrl: string, path: string): URL {
