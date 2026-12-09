@@ -40,7 +40,8 @@ success is not an error: the body is plain text, such as a bare ID. Summarize th
 than pasting it.
 
 A `4xx` is reported as a tool error. Fix the request for a `400` or `404`. For a `403`, tell the
-user which privilege the endpoint needs, from its search result, rather than retrying.
+user they lack access to that endpoint, and don't retry. Name the privilege it needs only when the
+error or the endpoint's description in the search result says which one.
 
 ## Halting everything
 
