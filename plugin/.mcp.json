@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "gremlin": {
+      "type": "http",
+      "url": "https://mcp.gremlin.com/mcp"
+    }
+  }
+}
