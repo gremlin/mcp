@@ -1176,7 +1176,7 @@ exports[`client-visible MCP surface > answers tools/list 1`] = `
               "type": "object",
             },
             "confirmExecution": {
-              "description": "Set to true only when your MCP client does not support interactive prompts (elicitation). This skips the extra confirmation for endpoints that can trigger live experiments; it is not a substitute for asking the user. Verify the endpoint and parameters first.",
+              "description": "Set to true only when your MCP client does not support interactive prompts (elicitation). This skips the extra confirmation for calls that can trigger live experiments; it is not a substitute for asking the user, and is ignored when the client can show the confirmation. Verify the call and its parameters first.",
               "type": "boolean",
             },
             "path": {
@@ -1233,7 +1233,7 @@ exports[`client-visible MCP surface > answers tools/list 1`] = `
               "type": "object",
             },
             "confirmExecution": {
-              "description": "Set to true only when your MCP client does not support interactive prompts (elicitation). This skips the extra confirmation for endpoints that can trigger live experiments; it is not a substitute for asking the user. Verify the endpoint and parameters first.",
+              "description": "Set to true only when your MCP client does not support interactive prompts (elicitation). This skips the extra confirmation for calls that can trigger live experiments; it is not a substitute for asking the user, and is ignored when the client can show the confirmation. Verify the call and its parameters first.",
               "type": "boolean",
             },
             "method": {
@@ -1291,7 +1291,7 @@ exports[`client-visible MCP surface > answers tools/list 1`] = `
           "$schema": "https://json-schema.org/draft/2020-12/schema",
           "properties": {
             "confirmExecution": {
-              "description": "Set to true only when your MCP client does not support interactive prompts (elicitation). This skips the extra confirmation for endpoints that can trigger live experiments; it is not a substitute for asking the user. Verify the endpoint and parameters first.",
+              "description": "Set to true only when your MCP client does not support interactive prompts (elicitation). This skips the extra confirmation for calls that can trigger live experiments; it is not a substitute for asking the user, and is ignored when the client can show the confirmation. Verify the call and its parameters first.",
               "type": "boolean",
             },
             "path": {

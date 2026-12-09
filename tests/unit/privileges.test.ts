@@ -277,8 +277,8 @@ describe('API tool handlers — privilege elicitation', () => {
     expect(err instanceof Error && err.message).toContain('confirmExecution: true');
   });
 
-  it('skips elicitation and proceeds when confirmExecution is true', async () => {
-    const mockServer = makeMockServer({ action: 'accept', content: { confirmed: true } });
+  it('proceeds without asking when confirmExecution is true and the client cannot elicit', async () => {
+    const mockServer = makeMockServer({ action: 'accept' }, { elicitation: false });
     const mockApi = makeMockApi();
     const tool = createCreateGremlinApiTool(mockApi as never);
 
@@ -291,6 +291,43 @@ describe('API tool handlers — privilege elicitation', () => {
 
     expect(mockServer.asked).not.toHaveBeenCalled();
     expect(mockApi.execute).toHaveBeenCalledOnce();
+  });
+
+  it('asks anyway when confirmExecution is true and the client can elicit', async () => {
+    const mockServer = makeMockServer({ action: 'decline' });
+    const mockApi = makeMockApi();
+    const tool = createCreateGremlinApiTool(mockApi as never);
+
+    await expect(
+      callTool(tool, mockServer, {
+        path: '/failure-flags/experiments/{id}/run',
+        pathParams: { id: 'exp-123' },
+        queryParams: { teamId: 'team-1' },
+        confirmExecution: true,
+      }),
+    ).rejects.toThrow('Execution cancelled');
+
+    expect(mockServer.asked).toHaveBeenCalledOnce();
+    expect(mockApi.execute).not.toHaveBeenCalled();
+  });
+
+  it('holds a decline when the retry adds confirmExecution', async () => {
+    const mockApi = makeMockApi();
+    const tool = createCreateGremlinApiTool(mockApi as never);
+    const args = {
+      path: '/failure-flags/experiments/{id}/run',
+      pathParams: { id: 'exp-123' },
+      queryParams: { teamId: 'team-1' },
+    };
+    const envelope = makeMockServer({ action: 'decline' }).envelope;
+    const first = (await tool.handler(args as never, { mcpReq: { envelope } })) as { requestState?: string };
+
+    const retry = tool.handler({ ...args, confirmExecution: true } as never, {
+      mcpReq: { envelope, inputResponses: { confirm: { action: 'decline' } }, requestState: () => first.requestState },
+    });
+
+    await expect(retry).rejects.toThrow('Execution cancelled');
+    expect(mockApi.execute).not.toHaveBeenCalled();
   });
 
   it('does not skip elicitation when confirmExecution is false', async () => {

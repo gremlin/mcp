@@ -30,16 +30,17 @@ export interface CallContext {
  *
  * <p>What actually asks a human is the tool's own `destructiveHint`, which makes the MCP client
  * confirm the call before it is ever dispatched. The confirmation question is a second, more
- * specific prompt for calls that start experiments; this field skips it for clients without
- * elicitation support, on a call the client has already confirmed.
+ * specific prompt for calls that start experiments; this field skips it only for a client that
+ * cannot show it. A client that can is asked regardless.
  */
 export const CONFIRM_EXECUTION_FIELD = z
   .boolean()
   .optional()
   .describe(
     'Set to true only when your MCP client does not support interactive prompts (elicitation). ' +
-      'This skips the extra confirmation for endpoints that can trigger live experiments; it is ' +
-      'not a substitute for asking the user. Verify the endpoint and parameters first.',
+      'This skips the extra confirmation for calls that can trigger live experiments; it is ' +
+      'not a substitute for asking the user, and is ignored when the client can show the ' +
+      'confirmation. Verify the call and its parameters first.',
   );
 
 const CONFIRMATION_KEY = 'confirm';
@@ -110,8 +111,6 @@ export function confirmBeforeRunning(
   ctx: CallContext | undefined,
   { reason, subject, details, binding, confirmExecution }: Confirmation,
 ): InputRequiredResult | undefined {
-  if (confirmExecution) return undefined;
-
   // Unsigned, since a client could as well answer yes itself; what it guards is the binding.
   const confirming = createHash('sha256').update(JSON.stringify(binding)).digest('hex');
   const answer =
@@ -131,7 +130,11 @@ export function confirmBeforeRunning(
 
   if (!reason) return undefined;
 
+  // The flag is the model's own say-so, so it only stands in for a person where no person can be
+  // asked. Honoured for a client that can show the question, it would let a model that was told no
+  // retry with it and run the call anyway.
   if (!asksForms(ctx?.mcpReq?.envelope?.[CLIENT_CAPABILITIES_META_KEY])) {
+    if (confirmExecution) return undefined;
     // Fixable by the caller: pass confirmExecution: true instead of relying on elicitation.
     throw new GremlinApiError(
       `Cannot confirm execution of ${subject}: the MCP client does not support ` +
