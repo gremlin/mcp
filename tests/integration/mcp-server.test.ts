@@ -316,10 +316,12 @@ describe.skipIf(SKIP)('MCP server integration', () => {
           `targets a SPOF dependency (${skippedSpofCount} excluded).`,
     ).toBeDefined();
 
-    const runArgs: Record<string, string> = {
+    // This client declares no elicitation, so it confirms the run the way such a client must.
+    const runArgs: Record<string, string | boolean> = {
       teamId: teamId!,
       serviceId: serviceId!,
       reliabilityTestId: reliabilityTestId!,
+      confirmExecution: true,
     };
     if (testDependencyId) runArgs.dependencyId = testDependencyId;
     if (testFailureFlagName) runArgs.failureFlagName = testFailureFlagName;

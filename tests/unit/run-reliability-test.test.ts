@@ -1,0 +1,140 @@
+import { describe, it, expect, vi } from 'vitest';
+import { isInputRequiredResult } from '@modelcontextprotocol/server';
+
+import { createRunReliabilityTestTool } from '../../src/tools/reliability-management';
+
+import type { CallContext } from '../../src/tools/confirmation';
+
+const FORMS = { 'io.modelcontextprotocol/clientCapabilities': { elicitation: {} } };
+const NO_FORMS = { 'io.modelcontextprotocol/clientCapabilities': {} };
+
+const ARGS = { teamId: 'team-1', serviceId: 'svc-1', reliabilityTestId: 'rt-1', dependencyId: 'dep-1' };
+
+const RUN = {
+  guid: 'run-1',
+  serviceId: 'svc-1',
+  run: { scenarioId: 'sc-1', graph: { nodes: [] } },
+};
+
+function setUp() {
+  const api = { runReliabilityTest: vi.fn().mockResolvedValue(RUN) };
+  const tool = createRunReliabilityTestTool(api as never);
+  const call = (args: object, ctx?: CallContext): Promise<unknown> => tool.handler(args as never, ctx);
+  return { api, call };
+}
+
+type Question = { requestState?: string; inputRequests: { confirm: { params: { message: string } } } };
+
+/** Asks with `args`, then retries with `retryArgs` carrying `answer`. */
+async function answer(
+  call: ReturnType<typeof setUp>['call'],
+  args: object,
+  reply: Record<string, unknown>,
+  retryArgs: object = args,
+) {
+  const first = (await call(args, { mcpReq: { envelope: FORMS } })) as Question;
+  return call(retryArgs, {
+    mcpReq: { envelope: FORMS, inputResponses: { confirm: reply }, requestState: () => first.requestState },
+  });
+}
+
+describe('run_reliability_test confirmation', () => {
+  it('asks before running, naming the test, service, team and dependency', async () => {
+    const { api, call } = setUp();
+
+    const result = await call(ARGS, { mcpReq: { envelope: FORMS } });
+
+    expect(isInputRequiredResult(result)).toBe(true);
+    const message = (result as Question).inputRequests.confirm.params.message;
+    expect(message).toContain('live chaos experiment');
+    expect(message).toContain('Reliability test: rt-1');
+    expect(message).toContain('Service: svc-1');
+    expect(message).toContain('Team: team-1');
+    expect(message).toContain('Dependency: dep-1');
+    expect(api.runReliabilityTest).not.toHaveBeenCalled();
+  });
+
+  it('runs once the user confirms', async () => {
+    const { api, call } = setUp();
+
+    const result = await answer(call, ARGS, { action: 'accept', content: { confirmed: true } });
+
+    expect(api.runReliabilityTest).toHaveBeenCalledWith('rt-1', 'team-1', {
+      serviceId: 'svc-1',
+      dependencyId: 'dep-1',
+      failureFlagName: undefined,
+    });
+    expect(result).toMatchObject({ guid: 'run-1' });
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['declines', { action: 'decline' }],
+    ['cancels', { action: 'cancel' }],
+    ['accepts without confirming', { action: 'accept', content: { confirmed: false } }],
+    ['accepts with a truthy non-boolean', { action: 'accept', content: { confirmed: 'true' } }],
+  ])('does not run when the user %s', async (_label, reply) => {
+    const { api, call } = setUp();
+
+    await expect(answer(call, ARGS, reply)).rejects.toThrow('Execution cancelled');
+    expect(api.runReliabilityTest).not.toHaveBeenCalled();
+  });
+
+  it('asks again rather than run a different test on an earlier yes', async () => {
+    const { api, call } = setUp();
+
+    const result = await answer(call, ARGS, { action: 'accept', content: { confirmed: true } }, {
+      ...ARGS,
+      serviceId: 'svc-2',
+    });
+
+    expect(isInputRequiredResult(result)).toBe(true);
+    expect(api.runReliabilityTest).not.toHaveBeenCalled();
+  });
+
+  it('accepts a yes on a retry that only changes includeScenarioRun', async () => {
+    const { api, call } = setUp();
+
+    const result = await answer(call, ARGS, { action: 'accept', content: { confirmed: true } }, {
+      ...ARGS,
+      includeScenarioRun: true,
+    });
+
+    expect(api.runReliabilityTest).toHaveBeenCalledOnce();
+    expect(result).toEqual(RUN);
+  });
+
+  it('asks a client that can show the question even when confirmExecution is set', async () => {
+    const { api, call } = setUp();
+
+    const result = await call({ ...ARGS, confirmExecution: true }, { mcpReq: { envelope: FORMS } });
+
+    expect(isInputRequiredResult(result)).toBe(true);
+    expect(api.runReliabilityTest).not.toHaveBeenCalled();
+  });
+
+  it('tells a client that cannot show the question to pass confirmExecution', async () => {
+    const { api, call } = setUp();
+
+    await expect(call(ARGS, { mcpReq: { envelope: NO_FORMS } })).rejects.toThrow(
+      'Cannot confirm execution of reliability test rt-1',
+    );
+    expect(api.runReliabilityTest).not.toHaveBeenCalled();
+  });
+
+  it('runs for a client that cannot show the question when confirmExecution is set', async () => {
+    const { api, call } = setUp();
+
+    await call({ ...ARGS, confirmExecution: true }, { mcpReq: { envelope: NO_FORMS } });
+
+    expect(api.runReliabilityTest).toHaveBeenCalledOnce();
+  });
+
+  it('rejects missing arguments before asking', async () => {
+    const { api, call } = setUp();
+
+    await expect(
+      call({ teamId: '', serviceId: '', reliabilityTestId: '' }, { mcpReq: { envelope: FORMS } }),
+    ).rejects.toThrow('expected { teamId: string, serviceId: string, reliabilityTestId: string }');
+    expect(api.runReliabilityTest).not.toHaveBeenCalled();
+  });
+});

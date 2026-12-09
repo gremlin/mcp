@@ -761,10 +761,14 @@ exports[`client-visible MCP surface > answers tools/list 1`] = `
           "readOnlyHint": false,
           "title": "Run Reliability Test",
         },
-        "description": "Run a reliability test for a service. Use get_reliability_report to discover valid reliabilityTestId, dependencyId, and failureFlagName values for a service. You can also extract these parameters from a previous reliability test run (via get_reliability_experiments) to rerun a test. Requires the SERVICES_RUN privilege. This call may fail with HTTP 400 if a test is already running or scheduled for the service. When this happens, use get_pending_test_runs to see what is queued and wait for it to finish before retrying.",
+        "description": "Run a reliability test for a service. Use get_reliability_report to discover valid reliabilityTestId, dependencyId, and failureFlagName values for a service. You can also extract these parameters from a previous reliability test run (via get_reliability_experiments) to rerun a test. Requires the SERVICES_RUN privilege. Every run starts a live chaos experiment, so the user is asked to confirm it first. This call may fail with HTTP 400 if a test is already running or scheduled for the service. When this happens, use get_pending_test_runs to see what is queued and wait for it to finish before retrying.",
         "inputSchema": {
           "$schema": "https://json-schema.org/draft/2020-12/schema",
           "properties": {
+            "confirmExecution": {
+              "description": "Set to true only when your MCP client does not support interactive prompts (elicitation). This skips the extra confirmation for calls that can trigger live experiments; it is not a substitute for asking the user, and is ignored when the client can show the confirmation. Verify the call and its parameters first.",
+              "type": "boolean",
+            },
             "dependencyId": {
               "description": "The ID of the dependency to target, if the test is a dependency test. Found in the reliability report's policyStates.",
               "type": "string",
