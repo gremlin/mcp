@@ -156,7 +156,7 @@ export function confirmBeforeRunning(
     if (confirmExecution) return undefined;
     // Fixable by the caller, but only with the user's say-so: the flag is not consent by itself.
     throw new GremlinApiError(
-      `Cannot confirm execution of ${subject}: the MCP client does not support ` +
+      `Cannot confirm execution of ${oneLine(subject)}: the MCP client does not support ` +
         `interactive prompts (elicitation). ${reason} ` +
         `Ask the user to approve this exact call. Only if they agree, call it again with ` +
         `confirmExecution: true.`,

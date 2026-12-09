@@ -80,6 +80,16 @@ describe('run_reliability_test confirmation', () => {
     expect(await messageFor('svc-1\\u000a')).not.toBe(await messageFor('svc-1\n'));
   });
 
+  it('keeps the test ID to one line in the error for a client that cannot show the question', async () => {
+    const { call } = setUp();
+
+    const error = await call({ ...ARGS, reliabilityTestId: 'rt-1\nrt-2' }, { mcpReq: { envelope: NO_FORMS } }).catch(
+      (e: unknown) => e,
+    );
+
+    expect(error instanceof Error && error.message).toContain('reliability test rt-1\\u000art-2');
+  });
+
   it('runs once the user confirms', async () => {
     const { api, call } = setUp();
 
