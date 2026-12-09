@@ -75,7 +75,8 @@ function confirmationRequest(reason: string, details: string[]) {
           default: false,
         },
       },
-      required: ['confirmed'],
+      // Not required: Claude treats a required boolean differently from one surface to another.
+      // A missing answer is a no, as is anything but a literal true.
     },
   };
 }

@@ -607,11 +607,14 @@ describe('API tool handlers — the input_required question', () => {
           method: 'elicitation/create',
           params: {
             message: expect.stringContaining('Endpoint: POST /failure-flags/experiments/exp-123/run'),
-            requestedSchema: { properties: { confirmed: { type: 'boolean' } }, required: ['confirmed'] },
+            requestedSchema: { properties: { confirmed: { type: 'boolean' } } },
           },
         },
       },
     });
+    // Claude treats a required boolean differently from one surface to another.
+    const question = (result as { inputRequests: { confirm: { params: { requestedSchema: object } } } }).inputRequests.confirm;
+    expect(question.params.requestedSchema).not.toHaveProperty('required');
     expect(mockApi.execute).not.toHaveBeenCalled();
   });
 
