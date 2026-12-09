@@ -1,4 +1,4 @@
-import { McpServer } from "@modelcontextprotocol/server";
+import { isInputRequiredResult, McpServer } from "@modelcontextprotocol/server";
 import z from "zod";
 import { GremlinApi, GremlinApiError } from "../client/gremlin";
 import { createGetCurrentTestSuiteTool, createGetPendingTestRunsTool, createGetRecentReliabilityTestsTool, createGetReliabilityExperimentTool, createGetReliabilityReportTool, createRunReliabilityTestTool } from "./reliability-management";
@@ -30,7 +30,7 @@ interface Tool {
   handler: (args: any, extra: any) => Promise<any>;
 }
 
-/** Every tool name this process has registered; the set is the same for every session. */
+/** Every tool name this process has registered; the set is the same for every server. */
 const registeredToolNames = new Set<string>();
 
 export function isRegisteredTool(name: string): boolean {
@@ -66,10 +66,10 @@ export function registerTools(server: McpServer, api: GremlinApi) {
     // Split by HTTP safety class rather than one tool taking a method parameter: a single tool
     // spanning GET and DELETE cannot carry an honest readOnly/destructive annotation, and those
     // annotations are what decide whether Claude confirms a call.
-    createReadGremlinApiTool(api, server),
-    createCreateGremlinApiTool(api, server),
-    createUpdateGremlinApiTool(api, server),
-    createDeleteGremlinApiTool(api, server),
+    createReadGremlinApiTool(api),
+    createCreateGremlinApiTool(api),
+    createUpdateGremlinApiTool(api),
+    createDeleteGremlinApiTool(api),
   ];
 
   for (const tool of tools) {
@@ -88,7 +88,8 @@ export function registerTools(server: McpServer, api: GremlinApi) {
         try {
           const result = await tool.handler(args, extra);
 
-          if (result && typeof result === 'object' && 'content' in result) {
+          // On protocol revision 2026-07-28 a tool asks the user a question by returning it.
+          if (isInputRequiredResult(result) || (result && typeof result === 'object' && 'content' in result)) {
             return result as any;
           }
 

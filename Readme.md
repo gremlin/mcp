@@ -34,6 +34,13 @@ programs rather than two modes of one:
 | Users | One | Many, concurrently |
 | Credential | A static API key from the environment | Each user's own OAuth 2.0 access token |
 
+Both serve MCP protocol revision 2026-07-28 only, which is stateless: every request carries its
+protocol version and client capabilities, and there is no `initialize` handshake or session. A
+client that opens with a 2025-era `initialize` is refused with error `-32022`, whose `data.supported`
+names `2026-07-28`. Claude Code negotiates the revision by default (HTTP servers from 2.1.274,
+stdio servers from 2.1.292). Other clients may need it turned on, such as Codex's
+`mcp_2026_07_28` feature flag, or may not support it yet.
+
 This is the deployment customers run themselves, and the one Private Edition uses. It is
 unaffected by the hosted server: the hosted path never falls back to a process-wide credential,
 because the hosted config has no field for `GREMLIN_API_KEY`.
@@ -67,10 +74,7 @@ server, and nothing in the hosted column is read by the stdio server.
 | `GREMLIN_AUTHORIZATION_SERVER` | No | `https://api.gremlin.com` | The authorization server that issues tokens for this resource. |
 | `PORT` | No | `8080` | HTTP listen port. |
 | `GREMLIN_MCP_KEEP_ALIVE_TIMEOUT_SECONDS` | No | *(Node's default)* | Idle keep-alive timeout. Set above the idle timeout of any load balancer or proxy in front, or it can return `502`. |
-| `GREMLIN_MCP_MAX_SESSIONS` | No | `2000` | Ceiling on concurrent sessions; new ones get `503` beyond it. |
-| `GREMLIN_MCP_MAX_NEW_SESSIONS_PER_MINUTE` | No | `20` | Per-source cap on session creation; excess gets `429`. Reusing a session is not counted. Source is the rightmost globally-routable `X-Forwarded-For` hop, so a private load-balancer hop does not collapse every caller into one bucket. |
-| `GREMLIN_MCP_MAX_NEW_SESSIONS_PER_MINUTE_TRUSTED` | No | `1000` | The same cap for a source in `GREMLIN_MCP_TRUSTED_SOURCE_CIDRS`. |
-| `GREMLIN_MCP_MAX_VALIDATIONS_PER_MINUTE` | No | `60` | Per-source cap on credential validations that go to the authorization server; excess gets `429` before any upstream call. Only a cache miss counts: a credential validated in the last minute, and every request on an established session, never do. |
+| `GREMLIN_MCP_MAX_VALIDATIONS_PER_MINUTE` | No | `60` | Per-source cap on credential validations that go to the authorization server; excess gets `429` before any upstream call. Only an unknown credential counts: one that validated in the last hour never does, so each active user's once-a-minute re-check is not throttled. Source is the rightmost globally-routable `X-Forwarded-For` hop, so a private load-balancer hop does not collapse every caller into one bucket. |
 | `GREMLIN_MCP_MAX_VALIDATIONS_PER_MINUTE_TRUSTED` | No | `3000` | The same cap for a trusted source. Kept below the authorization server's per-client bound, so no single source can spend all of it. |
 | `GREMLIN_MCP_TRUSTED_SOURCE_CIDRS` | No | *(none)* | Comma-separated CIDR ranges or addresses whose traffic is many users rather than one caller — an LLM vendor's egress, such as Anthropic's `160.79.104.0/21` for Claude's hosted surfaces. They get the `_TRUSTED` bounds. Unset trusts nothing; an entry that does not parse stops startup. |
 | `GREMLIN_MCP_ALLOWED_ORIGINS` | No | *(none)* | Comma-separated browser origins permitted to call `/mcp`. Requests with no `Origin` are allowed — the legitimate caller is a server, not a browser — and any present value must be listed. Only needed for local development against a browser-based MCP client. |
@@ -170,27 +174,16 @@ API accepts only its own.
 | --- | --- | --- |
 | `/.well-known/oauth-protected-resource` | None | RFC 9728 metadata. Public by definition — it is how a client discovers where to authenticate, so requiring a token to read it would be circular. |
 | `/mcp` | `Authorization: Bearer <access token>` | The MCP endpoint. A request with no token gets `401` plus a `WWW-Authenticate` header naming the metadata document; that exchange is the entry point to the whole OAuth flow. |
-| `/healthz` | None | Liveness, plus the live session count. |
+| `/healthz` | None | Liveness. |
 
-Each authenticated session gets its own `McpServer` and its own `GremlinApi`. That is a
-requirement, not an optimisation: the API client's response cache is keyed on URL alone, so a
-shared instance would answer one user's request with another user's teams, services and reports
-for the full cache TTL, and every response would look valid.
+Every request is authenticated on its own and served by an `McpServer` and a `GremlinApi` built for
+it alone, then discarded. Nothing about a user outlives their request, so any replica can serve any
+request. A server per user is a requirement, not an optimisation: the API client's response cache
+is keyed on URL alone, so a shared instance would answer one user's request with another user's
+teams, services and reports for the full cache TTL, and every response would look valid. Each
+request is served with the token it presented, so a refreshed token takes effect at once.
 
-Sessions are additionally bound to the user who opened them, as `company_id:user_id` from the
-API, so attaching to a session requires a token for that same user — a leaked session id alone
-will not do. It is the user rather than the token because Claude refreshes its access token
-about hourly, and a session bound to the token would end with each refresh. Each request is
-then served with the token it presented, not the one that opened the session. If the API cannot
-say who the user is, the session is bound to the SHA-256 fingerprint of the token instead, and
-does not survive a refresh.
-
-Two bounds sit in front of session creation, because a session is allocated on the first request
-rather than on demand: `GREMLIN_MCP_MAX_SESSIONS` (default 2000) caps how many can exist, and
-`GREMLIN_MCP_MAX_NEW_SESSIONS_PER_MINUTE` (default 20) caps how fast one source can open them.
-Reusing an established session is not counted against the second.
-
-Before either, `GREMLIN_MCP_MAX_VALIDATIONS_PER_MINUTE` (default 60) caps how many unknown
+Validation outcomes are cached for a minute; a token revoked at the authorization server stops working when the token exchanged for it expires, which the authorization server allows at most five minutes. `GREMLIN_MCP_MAX_VALIDATIONS_PER_MINUTE` (default 60) caps how many unknown
 credentials one source can have validated. Each is a token exchange at the authorization server,
 and every exchange leaves this server under the same client identity, so without it one caller
 sending distinct junk tokens could spend the budget all users' exchanges share there. The bounds
@@ -356,9 +349,11 @@ spanning `GET` and `DELETE` cannot carry an honest `readOnlyHint`/`destructiveHi
 annotations are what decide whether Claude confirms a call. All four share one implementation, so
 path templating, the experiment prompt, and error handling behave identically whichever you call.
 
-The experiment prompt is an elicitation asking the user to confirm a call that can start a chaos
-experiment, now or later through a schedule. It reads the OpenAPI spec and asks when the matched
-operation:
+The experiment prompt asks the user to confirm a call that can start a chaos experiment, now or
+later through a schedule. The tool returns the question as an `input_required` result; the client
+shows it and retries the call with the answer, and the answer counts only for the request it was given for. A client that declares no `elicitation` capability
+gets a tool error suggesting `confirmExecution` instead. It reads the OpenAPI spec and asks when
+the matched operation:
 - requires a `*_RUN` privilege;
 - is marked `x-gremlin-can-cause-impact`, unless it also lists `x-gremlin-can-cause-impact-fields`
   and the request body sends none of them.

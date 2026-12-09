@@ -1,6 +1,6 @@
 {
   "name": "@gremlin/mcp-server",
-  "version": "3.0.0",
+  "version": "4.0.0",
   "description": "Gremlin MCP Server",
   "main": "build/main.mjs",
   "bin": "build/main.mjs",

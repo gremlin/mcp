@@ -1,4 +1,4 @@
-import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
+import { serveStdio, StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 
 import { apiKeyCredential } from './auth/credential';
 import { loadOrExit, loadStdioConfig } from './config';
@@ -18,8 +18,9 @@ import { isRegisteredTool } from './tools/index';
 const config = loadOrExit(loadStdioConfig);
 startTelemetry(config.telemetry);
 
-const server = createGremlinMcpServer(apiKeyCredential(config.apiKey), config.serviceUrl);
+const credential = apiKeyCredential(config.apiKey);
 const transport = new StdioServerTransport();
-server.connect(transport).then(() =>
-  createMcpMetrics('stdio').observeOperations(transport, isRegisteredTool),
-);
+// Protocol revision 2026-07-28 only: a 2025-era initialize is answered with the revisions served.
+serveStdio(() => createGremlinMcpServer(credential, config.serviceUrl), { transport, legacy: 'reject' });
+// Wraps the handlers serveStdio has just installed, so every message on the wire is seen.
+createMcpMetrics('stdio').observeOperations(transport, isRegisteredTool);
