@@ -129,6 +129,15 @@ describe('run_reliability_test confirmation', () => {
     expect(api.runReliabilityTest).toHaveBeenCalledOnce();
   });
 
+  it.each(['.', '..'])('refuses a test ID of %j before asking', async id => {
+    const { api, call } = setUp();
+
+    await expect(call({ ...ARGS, reliabilityTestId: id }, { mcpReq: { envelope: FORMS } })).rejects.toThrow(
+      `reliabilityTestId cannot be "${id}"`,
+    );
+    expect(api.runReliabilityTest).not.toHaveBeenCalled();
+  });
+
   it('rejects missing arguments before asking', async () => {
     const { api, call } = setUp();
 

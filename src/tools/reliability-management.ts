@@ -1,5 +1,5 @@
 import z from "zod";
-import { assertRequiredParams, GremlinApi, GremlinApiError, ReliabilityTestRun, wrapGremlinError } from "../client/gremlin";
+import { assertRequiredParams, GremlinApi, GremlinApiError, pathSegment, ReliabilityTestRun, wrapGremlinError } from "../client/gremlin";
 import { CONFIRM_EXECUTION_FIELD, confirmBeforeRunning, type CallContext } from "./confirmation";
 
 /**
@@ -161,6 +161,9 @@ export function createRunReliabilityTestTool(api: GremlinApi) {
                 Boolean(teamId) && Boolean(serviceId) && Boolean(reliabilityTestId),
                 `got ${JSON.stringify(args)} but expected { teamId: string, serviceId: string, reliabilityTestId: string }`,
             );
+            // The client refuses it too; checked here so the user is never asked about a run that
+            // cannot be sent.
+            pathSegment('reliabilityTestId', reliabilityTestId);
 
             const question = confirmBeforeRunning(ctx, {
                 reason: "This starts a reliability test, which runs a live chaos experiment against the service.",
