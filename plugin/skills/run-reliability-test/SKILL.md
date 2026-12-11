@@ -42,9 +42,8 @@ failure flag it targets. Then call `run_reliability_test`.
 The connector asks the user to confirm every run before it starts, and their answer decides. If
 they decline or dismiss the question, the test does not run; say so and don't retry.
 
-Set `confirmExecution` only when the tool's error says the client cannot show the question, and
-only after the user has said yes to this exact run in the conversation. Never set it after the user
-has declined.
+If the tool's error says the client cannot show the question, the test can't be started from here:
+tell the user to run it from a client that can, or in the Gremlin web app.
 
 ## 4. Follow up
 

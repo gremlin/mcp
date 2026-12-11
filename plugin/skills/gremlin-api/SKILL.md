@@ -30,8 +30,8 @@ values in `queryParams`.
 
 Before a write, tell the user the method, the path and what the body changes. The connector asks
 the user to confirm any call that can start a chaos experiment. If they decline, the call is not
-sent; don't retry it. Set `confirmExecution` only when the tool's error says the client cannot show
-the question, and only after the user has agreed to this exact call in the conversation.
+sent; don't retry it. If the tool's error says the client cannot show the question, the call can't
+be made from here: tell the user to make it from a client that can, or in the Gremlin web app.
 
 ## 3. Read the result
 
