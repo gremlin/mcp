@@ -1,6 +1,6 @@
 import z from "zod";
 import { assertRequiredParams, GremlinApi, GremlinApiError, pathSegment, ReliabilityTestRun, wrapGremlinError } from "../client/gremlin";
-import { CONFIRM_EXECUTION_FIELD, confirmBeforeRunning, type CallContext } from "./confirmation";
+import { confirmBeforeRunning, type CallContext } from "./confirmation";
 
 /**
  * Strip the bulky ScenarioRunResponse down to the fields Claude actually
@@ -147,7 +147,6 @@ export function createRunReliabilityTestTool(api: GremlinApi) {
             dependencyId: z.string().optional().describe("The ID of the dependency to target, if the test is a dependency test. Found in the reliability report's policyStates."),
             failureFlagName: z.string().optional().describe("The name of the failure flag to target, if the test uses failure flags. Found in the reliability report's policyStates."),
             includeScenarioRun: z.boolean().optional().describe("Include the full scenario run graph data. Defaults to false. Only set to true when you need detailed step-by-step execution data."),
-            confirmExecution: CONFIRM_EXECUTION_FIELD,
         },
         annotations: {
             readOnlyHint: false,
@@ -155,8 +154,8 @@ export function createRunReliabilityTestTool(api: GremlinApi) {
             idempotentHint: false,
             openWorldHint: true,
         },
-        handler: async (args: { teamId: string, serviceId: string, reliabilityTestId: string, dependencyId?: string, failureFlagName?: string, includeScenarioRun?: boolean, confirmExecution?: boolean }, ctx?: CallContext) => {
-            const { teamId, serviceId, reliabilityTestId, dependencyId, failureFlagName, includeScenarioRun, confirmExecution } = args;
+        handler: async (args: { teamId: string, serviceId: string, reliabilityTestId: string, dependencyId?: string, failureFlagName?: string, includeScenarioRun?: boolean }, ctx?: CallContext) => {
+            const { teamId, serviceId, reliabilityTestId, dependencyId, failureFlagName, includeScenarioRun } = args;
             assertRequiredParams(
                 Boolean(teamId) && Boolean(serviceId) && Boolean(reliabilityTestId),
                 `got ${JSON.stringify(args)} but expected { teamId: string, serviceId: string, reliabilityTestId: string }`,
@@ -177,7 +176,6 @@ export function createRunReliabilityTestTool(api: GremlinApi) {
                 ],
                 // includeScenarioRun only shapes the result, so a retry may change it.
                 binding: ["run_reliability_test", teamId, serviceId, reliabilityTestId, dependencyId ?? null, failureFlagName ?? null],
-                confirmExecution,
             });
             if (question) return question;
 

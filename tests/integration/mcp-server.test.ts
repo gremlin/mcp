@@ -51,7 +51,12 @@ describe.skipIf(SKIP)('MCP server integration', () => {
     });
 
     // The server serves protocol revision 2026-07-28 only.
-    client = new Client({ name: 'integration-test', version: '1.0.0' }, { versionNegotiation: { mode: { pin: '2026-07-28' } } });
+    client = new Client(
+      { name: 'integration-test', version: '1.0.0' },
+      { capabilities: { elicitation: { form: {} } }, versionNegotiation: { mode: { pin: '2026-07-28' } } },
+    );
+    // Stands in for the user: the only confirmation the server accepts is an answered prompt.
+    client.setRequestHandler('elicitation/create', async () => ({ action: 'accept', content: { confirmed: true } }));
     await client.connect(transport);
   }, 15000);
 
@@ -316,12 +321,10 @@ describe.skipIf(SKIP)('MCP server integration', () => {
           `targets a SPOF dependency (${skippedSpofCount} excluded).`,
     ).toBeDefined();
 
-    // This client declares no elicitation, so it confirms the run the way such a client must.
-    const runArgs: Record<string, string | boolean> = {
+    const runArgs: Record<string, string> = {
       teamId: teamId!,
       serviceId: serviceId!,
       reliabilityTestId: reliabilityTestId!,
-      confirmExecution: true,
     };
     if (testDependencyId) runArgs.dependencyId = testDependencyId;
     if (testFailureFlagName) runArgs.failureFlagName = testFailureFlagName;

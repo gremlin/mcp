@@ -1,5 +1,31 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`client-visible MCP surface > answers a _RUN endpoint claiming confirmExecution from a client without elicitation 1`] = `
+{
+  "id": "<request id>",
+  "jsonrpc": "2.0",
+  "result": {
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "Gremlin Inc Server",
+        "version": "<SERVER_VERSION>",
+      },
+    },
+    "content": [
+      {
+        "text": "Cannot run POST /reliability-tests/rt-1/runs: This endpoint requires the RELIABILITY_TESTS_RUN privilege(s), which can trigger live chaos experiments. It needs the user's confirmation, and this MCP client cannot show confirmation prompts (elicitation). Use an MCP client that can, or the Gremlin web app.",
+        "type": "text",
+      },
+    ],
+    "isError": true,
+    "resultType": "complete",
+    "structuredContent": {
+      "isInputError": false,
+    },
+  },
+}
+`;
+
 exports[`client-visible MCP surface > answers a _RUN endpoint from a client without elicitation 1`] = `
 {
   "id": "<request id>",
@@ -13,39 +39,15 @@ exports[`client-visible MCP surface > answers a _RUN endpoint from a client with
     },
     "content": [
       {
-        "text": "Cannot confirm execution of POST /reliability-tests/rt-1/runs: the MCP client does not support interactive prompts (elicitation). This endpoint requires the RELIABILITY_TESTS_RUN privilege(s), which can trigger live chaos experiments. Ask the user to approve this exact call. Only if they agree, call it again with confirmExecution: true.",
+        "text": "Cannot run POST /reliability-tests/rt-1/runs: This endpoint requires the RELIABILITY_TESTS_RUN privilege(s), which can trigger live chaos experiments. It needs the user's confirmation, and this MCP client cannot show confirmation prompts (elicitation). Use an MCP client that can, or the Gremlin web app.",
         "type": "text",
       },
     ],
     "isError": true,
     "resultType": "complete",
     "structuredContent": {
-      "isInputError": true,
+      "isInputError": false,
     },
-  },
-}
-`;
-
-exports[`client-visible MCP surface > answers a _RUN endpoint with confirmExecution 1`] = `
-{
-  "id": "<request id>",
-  "jsonrpc": "2.0",
-  "result": {
-    "_meta": {
-      "io.modelcontextprotocol/serverInfo": {
-        "name": "Gremlin Inc Server",
-        "version": "<SERVER_VERSION>",
-      },
-    },
-    "content": [
-      {
-        "text": "{
-  "runId": "run-1"
-}",
-        "type": "text",
-      },
-    ],
-    "resultType": "complete",
   },
 }
 `;
@@ -765,10 +767,6 @@ exports[`client-visible MCP surface > answers tools/list 1`] = `
         "inputSchema": {
           "$schema": "https://json-schema.org/draft/2020-12/schema",
           "properties": {
-            "confirmExecution": {
-              "description": "Set to true only when your MCP client does not support interactive prompts (elicitation). This skips the extra confirmation for calls that can trigger live experiments; it is not a substitute for asking the user, and is ignored when the client can show the confirmation. Verify the call and its parameters first.",
-              "type": "boolean",
-            },
             "dependencyId": {
               "description": "The ID of the dependency to target, if the test is a dependency test. Found in the reliability report's policyStates.",
               "type": "string",
@@ -1179,10 +1177,6 @@ exports[`client-visible MCP surface > answers tools/list 1`] = `
               },
               "type": "object",
             },
-            "confirmExecution": {
-              "description": "Set to true only when your MCP client does not support interactive prompts (elicitation). This skips the extra confirmation for calls that can trigger live experiments; it is not a substitute for asking the user, and is ignored when the client can show the confirmation. Verify the call and its parameters first.",
-              "type": "boolean",
-            },
             "path": {
               "description": "API path as shown in the OpenAPI spec, e.g. /reliability-tests/{reliabilityTestId}/runs. Leading slash is optional.",
               "type": "string",
@@ -1235,10 +1229,6 @@ exports[`client-visible MCP surface > answers tools/list 1`] = `
                 "type": "string",
               },
               "type": "object",
-            },
-            "confirmExecution": {
-              "description": "Set to true only when your MCP client does not support interactive prompts (elicitation). This skips the extra confirmation for calls that can trigger live experiments; it is not a substitute for asking the user, and is ignored when the client can show the confirmation. Verify the call and its parameters first.",
-              "type": "boolean",
             },
             "method": {
               "description": "PUT to replace the resource, PATCH to change part of it.",
@@ -1294,10 +1284,6 @@ exports[`client-visible MCP surface > answers tools/list 1`] = `
         "inputSchema": {
           "$schema": "https://json-schema.org/draft/2020-12/schema",
           "properties": {
-            "confirmExecution": {
-              "description": "Set to true only when your MCP client does not support interactive prompts (elicitation). This skips the extra confirmation for calls that can trigger live experiments; it is not a substitute for asking the user, and is ignored when the client can show the confirmation. Verify the call and its parameters first.",
-              "type": "boolean",
-            },
             "path": {
               "description": "API path as shown in the OpenAPI spec, e.g. /reliability-tests/{reliabilityTestId}/runs. Leading slash is optional.",
               "type": "string",

@@ -9,7 +9,7 @@ import {
 } from '../client/gremlin';
 import { assessImpact, type Impact } from '../openapi/impact';
 import { getSpec, searchSpec } from '../openapi/spec-loader';
-import { CONFIRM_EXECUTION_FIELD, confirmBeforeRunning, type CallContext } from './confirmation';
+import { confirmBeforeRunning, type CallContext } from './confirmation';
 
 export type { CallContext } from './confirmation';
 
@@ -88,7 +88,6 @@ interface ApiCallArgs {
   pathParams?: Record<string, string>;
   queryParams?: Record<string, string>;
   body?: Record<string, unknown>;
-  confirmExecution?: boolean;
 }
 
 /**
@@ -173,7 +172,7 @@ function callGremlinApi(
   ctx: CallContext | undefined,
 ) {
   return (async (): Promise<unknown | InputRequiredResult> => {
-    const { path: rawPath, pathParams, queryParams, body, confirmExecution } = args;
+    const { path: rawPath, pathParams, queryParams, body } = args;
 
     // GremlinApi's base URL already ends in the version prefix and buildUrl adds the slash.
     let resolvedPath = rawPath.startsWith('/') ? rawPath.slice(1) : rawPath;
@@ -218,7 +217,6 @@ function callGremlinApi(
       subject: endpoint,
       details: [`Endpoint: ${endpoint}`],
       binding: [endpoint, request.query, queryParams ?? null, body ?? null],
-      confirmExecution,
     });
     if (question) return question;
 
@@ -286,7 +284,6 @@ export function createCreateGremlinApiTool(api: GremlinApi) {
     schema: {
       ...SHARED_SCHEMA,
       body: z.record(z.string(), z.unknown()).optional().describe('Request body for the POST request.'),
-      confirmExecution: CONFIRM_EXECUTION_FIELD,
     },
     annotations: {
       readOnlyHint: false,
@@ -323,7 +320,6 @@ export function createUpdateGremlinApiTool(api: GremlinApi) {
         .enum(['PUT', 'PATCH'])
         .describe('PUT to replace the resource, PATCH to change part of it.'),
       body: z.record(z.string(), z.unknown()).optional().describe('Request body for the update.'),
-      confirmExecution: CONFIRM_EXECUTION_FIELD,
     },
     annotations: {
       readOnlyHint: false,
@@ -348,7 +344,6 @@ export function createDeleteGremlinApiTool(api: GremlinApi) {
     ].join(' '),
     schema: {
       ...SHARED_SCHEMA,
-      confirmExecution: CONFIRM_EXECUTION_FIELD,
     },
     annotations: {
       readOnlyHint: false,

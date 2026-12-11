@@ -148,22 +148,23 @@ describe('run_reliability_test confirmation', () => {
     expect(api.runReliabilityTest).not.toHaveBeenCalled();
   });
 
-  it('tells a client that cannot show the question to get approval before passing confirmExecution', async () => {
+  it('refuses a client that cannot show the question', async () => {
     const { api, call } = setUp();
 
     const error = await call(ARGS, { mcpReq: { envelope: NO_FORMS } }).catch((e: unknown) => e);
 
-    expect(error instanceof Error && error.message).toContain('Cannot confirm execution of reliability test rt-1');
-    expect(error instanceof Error && error.message).toContain('Ask the user to approve this exact call');
+    expect(error instanceof Error && error.message).toContain('Cannot run reliability test rt-1');
+    expect(error instanceof Error && error.message).toContain('cannot show confirmation prompts');
     expect(api.runReliabilityTest).not.toHaveBeenCalled();
   });
 
-  it('runs for a client that cannot show the question when confirmExecution is set', async () => {
+  it('refuses a client that cannot show the question even when the call claims confirmExecution', async () => {
     const { api, call } = setUp();
 
-    await call({ ...ARGS, confirmExecution: true }, { mcpReq: { envelope: NO_FORMS } });
-
-    expect(api.runReliabilityTest).toHaveBeenCalledOnce();
+    await expect(call({ ...ARGS, confirmExecution: true }, { mcpReq: { envelope: NO_FORMS } })).rejects.toThrow(
+      'cannot show confirmation prompts',
+    );
+    expect(api.runReliabilityTest).not.toHaveBeenCalled();
   });
 
   it.each(['.', '..'])('refuses a test ID of %j before asking', async id => {

@@ -232,7 +232,7 @@ describe('API tool handlers — privilege elicitation', () => {
     if (asks) {
       expect(isInputRequiredResult(await result)).toBe(true);
     } else {
-      await expect(result).rejects.toThrow('Only if they agree, call it again with confirmExecution: true');
+      await expect(result).rejects.toThrow('cannot show confirmation prompts');
     }
     expect(mockApi.execute).not.toHaveBeenCalled();
   });
@@ -259,41 +259,29 @@ describe('API tool handlers — privilege elicitation', () => {
         pathParams: { id: 'exp-123' },
         queryParams: { teamId: 'team-1' },
       }),
-    ).rejects.toThrow('MCP client does not support interactive prompts');
+    ).rejects.toThrow('cannot show confirmation prompts');
 
     expect(mockApi.execute).not.toHaveBeenCalled();
   });
 
-  it('error message hints at confirmExecution when elicitation is unsupported', async () => {
-    const mockServer = makeMockServer({ action: 'accept' }, { elicitation: false });
-    const tool = createCreateGremlinApiTool(makeMockApi() as never);
-
-    const err = await callTool(tool, mockServer, {
-      path: '/failure-flags/experiments/{id}/run',
-      pathParams: { id: 'exp-123' },
-      queryParams: { teamId: 'team-1' },
-    }).catch((e: unknown) => e);
-
-    expect(err instanceof Error && err.message).toContain('confirmExecution: true');
-  });
-
-  it('proceeds without asking when confirmExecution is true and the client cannot elicit', async () => {
+  it('refuses a client that cannot elicit even when the call claims confirmExecution', async () => {
     const mockServer = makeMockServer({ action: 'accept' }, { elicitation: false });
     const mockApi = makeMockApi();
     const tool = createCreateGremlinApiTool(mockApi as never);
 
-    await callTool(tool, mockServer, {
-      path: '/failure-flags/experiments/{id}/run',
-      pathParams: { id: 'exp-123' },
-      queryParams: { teamId: 'team-1' },
-      confirmExecution: true,
-    });
+    await expect(
+      callTool(tool, mockServer, {
+        path: '/failure-flags/experiments/{id}/run',
+        pathParams: { id: 'exp-123' },
+        queryParams: { teamId: 'team-1' },
+        confirmExecution: true,
+      }),
+    ).rejects.toThrow('cannot show confirmation prompts');
 
-    expect(mockServer.asked).not.toHaveBeenCalled();
-    expect(mockApi.execute).toHaveBeenCalledOnce();
+    expect(mockApi.execute).not.toHaveBeenCalled();
   });
 
-  it('asks anyway when confirmExecution is true and the client can elicit', async () => {
+  it('asks a client that can elicit even when the call claims confirmExecution', async () => {
     const mockServer = makeMockServer({ action: 'decline' });
     const mockApi = makeMockApi();
     const tool = createCreateGremlinApiTool(mockApi as never);
@@ -309,40 +297,6 @@ describe('API tool handlers — privilege elicitation', () => {
 
     expect(mockServer.asked).toHaveBeenCalledOnce();
     expect(mockApi.execute).not.toHaveBeenCalled();
-  });
-
-  it('holds a decline when the retry adds confirmExecution', async () => {
-    const mockApi = makeMockApi();
-    const tool = createCreateGremlinApiTool(mockApi as never);
-    const args = {
-      path: '/failure-flags/experiments/{id}/run',
-      pathParams: { id: 'exp-123' },
-      queryParams: { teamId: 'team-1' },
-    };
-    const envelope = makeMockServer({ action: 'decline' }).envelope;
-    const first = (await tool.handler(args as never, { mcpReq: { envelope } })) as { requestState?: string };
-
-    const retry = tool.handler({ ...args, confirmExecution: true } as never, {
-      mcpReq: { envelope, inputResponses: { confirm: { action: 'decline' } }, requestState: () => first.requestState },
-    });
-
-    await expect(retry).rejects.toThrow('Execution cancelled');
-    expect(mockApi.execute).not.toHaveBeenCalled();
-  });
-
-  it('does not skip elicitation when confirmExecution is false', async () => {
-    const mockServer = makeMockServer({ action: 'accept', content: { confirmed: true } });
-    const mockApi = makeMockApi();
-    const tool = createCreateGremlinApiTool(mockApi as never);
-
-    await callTool(tool, mockServer, {
-      path: '/failure-flags/experiments/{id}/run',
-      pathParams: { id: 'exp-123' },
-      queryParams: { teamId: 'team-1' },
-      confirmExecution: false,
-    });
-
-    expect(mockServer.asked).toHaveBeenCalledOnce();
   });
 
   it('skips elicitation for endpoints with only non-_RUN permissions', async () => {
@@ -525,7 +479,6 @@ describe('API tool handlers — can-cause-impact elicitation', () => {
       .catch((e: unknown) => e);
 
     expect(err instanceof Error && err.message).toContain('This request sets scheduleSettings');
-    expect(err instanceof Error && err.message).toContain('confirmExecution: true');
   });
 });
 

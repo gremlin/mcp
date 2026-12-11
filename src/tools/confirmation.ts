@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 
-import z from 'zod';
 import { CLIENT_CAPABILITIES_META_KEY, inputRequired, inputResponse } from '@modelcontextprotocol/server';
 import type { InputRequiredResult } from '@modelcontextprotocol/server';
 import { GremlinApiError } from '../client/gremlin';
@@ -21,35 +20,13 @@ export interface CallContext {
   };
 }
 
-/**
- * Escape hatch for clients that cannot show an elicitation prompt.
- *
- * <p>Worth being clear about what this is not: it is an ordinary tool parameter, so the calling
- * model sets it itself and nothing routes it past a person. It is not user consent and must not be
- * described or relied on as though it were.
- *
- * <p>What actually asks a human is the tool's own `destructiveHint`, which makes the MCP client
- * confirm the call before it is ever dispatched. The confirmation question is a second, more
- * specific prompt for calls that start experiments; this field skips it only for a client that
- * cannot show it. A client that can is asked regardless.
- */
-export const CONFIRM_EXECUTION_FIELD = z
-  .boolean()
-  .optional()
-  .describe(
-    'Set to true only when your MCP client does not support interactive prompts (elicitation). ' +
-      'This skips the extra confirmation for calls that can trigger live experiments; it is ' +
-      'not a substitute for asking the user, and is ignored when the client can show the ' +
-      'confirmation. Verify the call and its parameters first.',
-  );
-
 const CONFIRMATION_KEY = 'confirm';
 
 /** A call that may need the user's go-ahead before it runs. */
 export interface Confirmation {
   /** Why the user must agree, or undefined when this call needs no agreement. */
   reason: string | undefined;
-  /** What runs, named in the error a client without prompts gets. */
+  /** What runs, named in the refusal a client without prompts gets. */
   subject: string;
   /** Lines naming what runs, shown under the question. */
   details: string[];
@@ -58,8 +35,6 @@ export interface Confirmation {
    * not one sent unasked, and not one whose target or arguments have changed since the question.
    */
   binding: unknown;
-  /** The tool's `confirmExecution` argument. */
-  confirmExecution: boolean | undefined;
 }
 
 /**
@@ -124,11 +99,11 @@ function cancelled(action: string): GremlinApiError {
  * <p>The one place every such tool asks, so what counts as a yes cannot differ between them.
  *
  * @returns the question to return as the tool's result, or undefined when the call may run
- * @throws GremlinApiError when the user declined, or the client cannot be asked
+ * @throws GremlinApiError when the user declined, or the client cannot ask them
  */
 export function confirmBeforeRunning(
   ctx: CallContext | undefined,
-  { reason, subject, details, binding, confirmExecution }: Confirmation,
+  { reason, subject, details, binding }: Confirmation,
 ): InputRequiredResult | undefined {
   // Unsigned, since a client could as well answer yes itself; what it guards is the binding.
   const confirming = createHash('sha256').update(JSON.stringify(binding)).digest('hex');
@@ -149,18 +124,13 @@ export function confirmBeforeRunning(
 
   if (!reason) return undefined;
 
-  // The flag is the model's own say-so, so it only stands in for a person where no person can be
-  // asked. Honoured for a client that can show the question, it would let a model that was told no
-  // retry with it and run the call anyway.
+  // Only the client's own prompt reaches a person: anything the model sends could be its own say-so.
   if (!asksForms(ctx?.mcpReq?.envelope?.[CLIENT_CAPABILITIES_META_KEY])) {
-    if (confirmExecution) return undefined;
-    // Fixable by the caller, but only with the user's say-so: the flag is not consent by itself.
     throw new GremlinApiError(
-      `Cannot confirm execution of ${oneLine(subject)}: the MCP client does not support ` +
-        `interactive prompts (elicitation). ${reason} ` +
-        `Ask the user to approve this exact call. Only if they agree, call it again with ` +
-        `confirmExecution: true.`,
-      { isInputError: true },
+      `Cannot run ${oneLine(subject)}: ${reason} It needs the user's confirmation, and this MCP ` +
+        `client cannot show confirmation prompts (elicitation). Use an MCP client that can, or ` +
+        `the Gremlin web app.`,
+      { isInputError: false },
     );
   }
 

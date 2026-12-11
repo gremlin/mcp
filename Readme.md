@@ -312,7 +312,7 @@ Loads the attack summary for a team over a specified time period. Shows attack a
 Triggers a reliability test run for a service. Requires the `SERVICES_RUN` privilege. Returns HTTP 400 if a test is already running or scheduled for the service.
 Every run starts a live chaos experiment, so it always asks the user to confirm first, through the
 same experiment prompt as the API tools (see [Direct API Access](#direct-api-access)).
-- **Parameters:** `teamId` (required), `serviceId` (required), `reliabilityTestId` (required), `dependencyId` (optional), `failureFlagName` (optional), `includeScenarioRun` (optional, default: false), `confirmExecution` (optional, only for a client that cannot show the experiment prompt)
+- **Parameters:** `teamId` (required), `serviceId` (required), `reliabilityTestId` (required), `dependencyId` (optional), `failureFlagName` (optional), `includeScenarioRun` (optional, default: false)
 
 #### `get_pending_test_runs`
 Retrieves pending or queued test runs for a service, ordered by expected trigger time. Useful for diagnosing a 400 from `run_reliability_test`.
@@ -355,10 +355,9 @@ The experiment prompt asks the user to confirm a call that can start a chaos exp
 later through a schedule. The tool returns the question as an `input_required` result; the client
 shows it and retries the call with the answer, and the answer counts only for the request it was given for.
 
-`confirmExecution` skips the prompt only for a client that declares no form `elicitation`
-capability. Such a client gets a tool error suggesting it instead. The model sets the flag itself,
-so a client that can show the prompt is asked whatever the flag says, and a decline holds when the
-call is retried with it.
+Only a client that declares form `elicitation` can confirm such a call. Any other client gets a
+tool error and the call is not sent: nothing a tool call carries can stand in for the user's answer,
+since the model writes it. Use a client that shows the prompt, or the Gremlin web app.
 
 The API tools read the OpenAPI spec and ask when the matched operation:
 - requires a `*_RUN` privilege;
@@ -377,15 +376,15 @@ without per-call confirmation — it earns that by fixing the method rather than
 Sends a `POST`, to create a resource or start a run. Marked `destructiveHint` despite creating
 rather than destroying: in Gremlin a `POST` is how a chaos experiment starts, so the call adds a
 record and takes down a production dependency. Claude prompting each time is correct.
-- **Parameters:** `path` (required), `pathParams` (optional), `queryParams` (optional), `body` (optional), `confirmExecution` (optional, only for a client that cannot show the experiment prompt)
+- **Parameters:** `path` (required), `pathParams` (optional), `queryParams` (optional), `body` (optional)
 
 #### `update_gremlin_api`
 Modifies an existing resource with `PUT` (replace) or `PATCH` (partial).
-- **Parameters:** `path` (required), `method` (required, enum: `PUT`, `PATCH`), `pathParams` (optional), `queryParams` (optional), `body` (optional), `confirmExecution` (optional)
+- **Parameters:** `path` (required), `method` (required, enum: `PUT`, `PATCH`), `pathParams` (optional), `queryParams` (optional), `body` (optional)
 
 #### `delete_gremlin_api`
 Deletes a resource, or halts a running experiment.
-- **Parameters:** `path` (required), `pathParams` (optional), `queryParams` (optional), `confirmExecution` (optional)
+- **Parameters:** `path` (required), `pathParams` (optional), `queryParams` (optional)
 
 ## Usage Notes
 
