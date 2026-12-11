@@ -281,6 +281,15 @@ describe('MCP HTTP app', () => {
       });
     });
 
+    it("hands the factory the client's User-Agent", async () => {
+      const factory = vi.fn<ServerFactory>(credentialReportingServer);
+      harness = await startApp(factory);
+
+      await (await mcpRequest(harness.origin, { token: TOKEN_A, headers: { 'User-Agent': 'claude-code/2.1.0' } })).text();
+
+      expect(factory).toHaveBeenCalledWith(expect.anything(), 'claude-code/2.1.0');
+    });
+
     it('builds nothing for a 2025-era client', async () => {
       const factory = vi.fn<ServerFactory>(credentialReportingServer);
       harness = await startApp(factory);

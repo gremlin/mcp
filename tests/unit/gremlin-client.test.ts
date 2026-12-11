@@ -1,6 +1,7 @@
 import type { Histogram } from '@opentelemetry/sdk-metrics';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
+  CLIENT_USER_AGENT_HEADER,
   GremlinApi,
   GremlinApiError,
   isJsonContentTypeHeader,
@@ -522,5 +523,35 @@ describe('GremlinApi with an exchanged token', () => {
     await new GremlinApi(TEST_CREDENTIAL, DEFAULT_SERVICE_URL).execute('GET', 'services/abc-123').catch(() => {});
 
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('GremlinApi client User-Agent', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn(async () => mockResponse(200, '{}', { 'content-type': 'application/json' })));
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const sentHeaders = () =>
+    (fetch as ReturnType<typeof vi.fn>).mock.calls.map(([, init]) => (init as RequestInit & { headers: Record<string, string> }).headers);
+
+  it("forwards the MCP client's User-Agent alongside our own", async () => {
+    await new GremlinApi(TEST_CREDENTIAL, DEFAULT_SERVICE_URL, { clientUserAgent: 'claude-code/2.1.0' }).execute('GET', 'services/abc-123');
+
+    expect(sentHeaders()).toEqual([
+      expect.objectContaining({
+        'User-Agent': expect.stringMatching(/^@gremlin\/gremlin-mcp\//),
+        [CLIENT_USER_AGENT_HEADER]: 'claude-code/2.1.0',
+      }),
+    ]);
+  });
+
+  it('sends no forwarded User-Agent when the client gave none', async () => {
+    await new GremlinApi(TEST_CREDENTIAL, DEFAULT_SERVICE_URL).execute('GET', 'services/abc-123');
+
+    expect(sentHeaders()[0]).not.toHaveProperty(CLIENT_USER_AGENT_HEADER);
   });
 });
