@@ -12,6 +12,11 @@ import type { CredentialIdentity } from './app';
  * is written when the response closes, not where the handler returns.
  */
 export interface AccessLogContext {
+  /**
+   * The path as routed. Not `req.url`, which for an absolute-form target (`GET http://user:pw@host/mcp`)
+   * still carries the authority, and always carries the query string.
+   */
+  path: string;
   /** The caller's address, as rate limiting resolves it. */
   source: string;
   /** Set once the request presents an OAuth access token. */
@@ -61,12 +66,7 @@ function loggedHeaders(req: IncomingMessage): Record<string, string[]> {
   return logged;
 }
 
-/**
- * The access log record for a request whose response has closed.
- *
- * <p>The query string is dropped: nothing we serve reads one, and it is the usual place for a
- * caller to put something that should not land in a log.
- */
+/** The access log record for a request whose response has closed. */
 export function accessLogRequest(
   req: IncomingMessage,
   res: ServerResponse,
@@ -77,7 +77,7 @@ export function accessLogRequest(
   const user = context.identity?.user;
   return {
     method: req.method ?? 'GET',
-    path: (req.url ?? '/').split('?')[0],
+    path: context.path,
     status_code: res.statusCode,
     latency: Math.round(durationMs),
     start_time: startedAt.toISOString(),

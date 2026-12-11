@@ -1,4 +1,4 @@
-import { createServer, type Server } from 'node:http';
+import { createServer, request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -104,6 +104,18 @@ async function startApp(
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },
   };
+}
+
+/** A GET with a request target and headers `fetch` will not send. Resolves to the status code. */
+function rawRequest(origin: string, target: string, headers: Record<string, string> = {}): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const req = request(origin, { path: target, headers }, (res) => {
+      res.resume();
+      res.on('end', () => resolve(res.statusCode ?? 0));
+    });
+    req.on('error', reject);
+    req.end();
+  });
 }
 
 function mcpRequest(
@@ -891,6 +903,34 @@ describe('MCP HTTP app', () => {
       ]);
     });
 
+    it('attributes a refused request to the token and session it presented', async () => {
+      harness = await startApp();
+
+      await (await fetch(`${harness.origin}/mcp`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${TOKEN_A}`,
+          'mcp-session-id': 'presented-session',
+          Origin: 'https://attacker.test',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(INITIALIZE),
+      })).text();
+      await (await mcpRequest(harness.origin, { sessionId: 'presented-session' })).text();
+
+      const entries = await harness.accessLogOnceWritten(2);
+      expect(
+        entries.map(({ access_denied_reason, auth_type, mcp_session_id }) => ({
+          access_denied_reason,
+          auth_type,
+          mcp_session_id,
+        })),
+      ).toEqual([
+        { access_denied_reason: 'origin_rejected', auth_type: 'OAUTH_TOKEN', mcp_session_id: 'presented-session' },
+        { access_denied_reason: 'no_token', auth_type: undefined, mcp_session_id: 'presented-session' },
+      ]);
+    });
+
     it('never writes the token', async () => {
       harness = await startApp(undefined, async () => ({ status: 'invalid' }));
 
@@ -904,6 +944,26 @@ describe('MCP HTTP app', () => {
       expect(entry.path).toBe('/mcp');
       expect(JSON.stringify(entry)).not.toContain(TOKEN_A);
       expect(JSON.stringify(entry)).not.toContain(TOKEN_B);
+    });
+
+    it('logs the routed path, not credentials in an absolute-form target', async () => {
+      harness = await startApp();
+
+      const status = await rawRequest(harness.origin, 'http://user:secret@example.test/nope?q=1');
+
+      const [entry] = await harness.accessLogOnceWritten(1);
+      expect(status).toBe(404);
+      expect(entry.path).toBe('/nope');
+      expect(JSON.stringify(entry)).not.toContain('secret');
+    });
+
+    it('survives a malformed Host header', async () => {
+      harness = await startApp();
+
+      const status = await rawRequest(harness.origin, '/nope', { Host: '[::1' });
+
+      expect(status).toBe(404);
+      expect(await rawRequest(harness.origin, '/nope')).toBe(404);
     });
 
     it('marks a response the client hung up on', async () => {

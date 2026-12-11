@@ -446,6 +446,12 @@ export function createMcpHttpApp(
       telemetry.rejected(reason, isTrustedSource(trustedSources, source));
     };
 
+    // Read before any check, so a refused request is still attributed to what it presented.
+    const token = bearerTokenFrom(req.headers.authorization);
+    if (token) context.authenticated = true;
+    const sessionId = sessionIdFrom(req);
+    context.session = sessionId;
+
     if (!originIsAcceptable(req, config.allowedOrigins)) {
       reject('origin_rejected');
       sendJson(res, 403, {
@@ -455,9 +461,6 @@ export function createMcpHttpApp(
       });
       return;
     }
-
-    const token = bearerTokenFrom(req.headers.authorization);
-    if (token) context.authenticated = true;
 
     // No credential at all. This is the discovery bootstrap: Claude's first request looks exactly
     // like this, and the challenge below is the only thing that tells it an authorization server
@@ -471,8 +474,6 @@ export function createMcpHttpApp(
     // Keyed on the client's token, so a flood of distinct junk tokens costs one exchange each
     // rather than one per request. The session binds to the subject that comes back.
     const fingerprint = credentialFingerprint(oauthCredential(token));
-    const sessionId = sessionIdFrom(req);
-    context.session = sessionId;
 
     const outcome = await identify(token, fingerprint, source);
     if (outcome.status === 'throttled') {
@@ -632,10 +633,11 @@ export function createMcpHttpApp(
   }
 
   function handle(req: IncomingMessage, res: ServerResponse): void {
-    const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+    // Only the path is ever read. A base built from the Host header would let a malformed one throw.
+    const url = new URL(req.url ?? '/', 'http://localhost');
 
     // Health checks are the load balancer polling every few seconds, and would drown everything else.
-    const context: AccessLogContext = { source: sourceKey(req) };
+    const context: AccessLogContext = { path: url.pathname, source: sourceKey(req) };
     if (url.pathname !== HEALTH_PATH) {
       const startedAt = new Date();
       const startedAtMs = performance.now();
