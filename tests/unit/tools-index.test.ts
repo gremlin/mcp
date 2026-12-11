@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { registerTools } from '../../src/tools/index';
 import { GremlinApiError } from '../../src/client/gremlin';
 import type { OpenApiSpec } from '../../src/openapi/spec-loader';
+import { stderrRecords } from './stderr-records';
 
 // vi.mock is hoisted above imports; MOCK_SPEC must be defined via vi.hoisted
 // to be available inside the factory at hoist time (same pattern as
@@ -75,6 +76,32 @@ describe('registerTools — error → CallToolResult wiring', () => {
     // swallowed the underlying message.
     expect(result.content[0].text).toContain('Failed to fetch service risks');
     expect(result.content[0].text).toContain('HTTP 500: boom');
+  });
+
+  it('logs a failed call with the tool, at error for our fault and warn for the caller\'s', async () => {
+    const { fake, get } = makeFakeServer();
+    const api = {
+      getServiceRisks: vi.fn().mockRejectedValue(
+        new GremlinApiError('HTTP 500: boom', { isInputError: false, statusCode: 500 }),
+      ),
+    };
+    registerTools(fake as any, api as any);
+    const write = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      await get('list_service_risks')({ serviceId: 'svc-1', teamId: 'team-1' }, {});
+      await get('list_service_risks')({}, {});
+
+      expect(
+        stderrRecords(write)
+          .filter(({ message }) => message === 'tool call failed')
+          .map(({ level, tool, error }) => ({ level, tool, message: (error as { message: string }).message })),
+      ).toEqual([
+        { level: 'ERROR', tool: 'list_service_risks', message: expect.stringContaining('HTTP 500: boom') },
+        { level: 'WARN', tool: 'list_service_risks', message: expect.stringContaining('serviceId') },
+      ]);
+    } finally {
+      write.mockRestore();
+    }
   });
 
   it('preserves isInputError: true through the same wrap for a 4xx', async () => {

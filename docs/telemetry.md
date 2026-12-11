@@ -88,3 +88,46 @@ Under their
 | `nodejs.eventloop.delay.max` | Gauge | `s` | | Maximum event loop delay since the previous export |
 | `nodejs.eventloop.utilization` | Gauge | `1` | | Share of time the event loop was busy since the previous export, 0 to 1 |
 | `v8js.memory.heap.used` | UpDownCounter | `By` | `v8js.heap.space.name` | Heap used, per V8 heap space |
+
+## Logs
+
+Both servers write every log line to stderr as one JSON object. Stdout is left alone, since the
+stdio server speaks MCP over it.
+
+Records use the Logstash Logback envelope that Gremlin's other services log in:
+
+```json
+{"@timestamp":"2026-12-08T23:34:47.054Z","@version":"1","level":"INFO","logger":"gremlin-mcp","message":"listening","port":8080,"resource":"https://mcp.gremlin.com"}
+```
+
+`level` is `DEBUG`, `INFO`, `WARN` or `ERROR`. `logger` is `gremlin-mcp`, `gremlin-mcp.access` for
+the access log, or `opentelemetry` for the SDK's own diagnostics, which follow `OTEL_LOG_LEVEL`. An
+error is written as an object with `name`, `message`, `stack` and any properties of its own, such as
+`statusCode`, so a stack trace never spans lines.
+
+### Access log
+
+The hosted server writes one `INFO` record per HTTP request, when its response closes. It is always
+on and does not depend on `GREMLIN_MCP_ENABLE_TELEMETRY`. `/healthz` is not logged.
+
+```json
+{"@timestamp":"2026-12-08T23:34:47.325Z","@version":"1","level":"INFO","logger":"gremlin-mcp.access","message":"POST /mcp 200","request":{"method":"POST","path":"/mcp","status_code":200,"latency":19,"start_time":"2026-12-08T23:34:47.306Z","source":"MCP_SERVER","source_version":"3.0.0","request_headers":{"user-agent":["Claude-User"],"x-forwarded-for":["198.51.100.23"]},"auth_type":"OAUTH_TOKEN","company_id":"c0ffee12","user_id":"u-4417","remote_address":"198.51.100.23"}}
+```
+
+`request` uses the Gremlin API access log's key names wherever the meaning matches.
+
+| Field | Description |
+| --- | --- |
+| `method`, `path`, `status_code` | The request. `path` has no query string |
+| `latency` | Milliseconds until the response closed, so a stream's record arrives when the stream ends |
+| `start_time` | When the request arrived |
+| `source`, `source_version` | Always `MCP_SERVER`, and the server's version |
+| `request_headers` | `user-agent`, `mcp-protocol-version`, `origin` and `x-forwarded-for`, each as an array. No other header is logged |
+| `auth_type` | `OAUTH_TOKEN` when the request presented an access token |
+| `company_id`, `user_id` | Who the credential belongs to, once validated. Looked up once per credential per minute, with the validation |
+| `credential_fingerprint` | Instead of the two above, when the request presented a token but the API did not say who it belongs to (including tokens that were refused) |
+| `access_denied_reason` | Why the request was refused, from the `gremlin.mcp.rejection.reason` values above |
+| `remote_address` | The caller's address, as used for rate limiting: the rightmost globally-routable `X-Forwarded-For` hop, else the socket address, else `unattributed` |
+| `aborted` | `true` when the response closed before it was fully sent, e.g. the client hung up |
+
+Absent fields are omitted. Tokens are never logged.

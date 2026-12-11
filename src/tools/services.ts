@@ -22,7 +22,6 @@ export function createGetServiceDependenciesTool(api: GremlinApi) {
             try {
                 return await api.getServiceDependencies(serviceId, teamId);
             } catch (error) {
-                console.error(`Error fetching service dependencies`, error);
                 throw wrapGremlinError('Failed to fetch service dependencies', error);
             }
         }
@@ -48,7 +47,6 @@ export function createListServiceRisksTool(api: GremlinApi) {
             try {
                 return await api.getServiceRisks(serviceId, teamId);
             } catch (error) {
-                console.error(`Error fetching service risks`, error);
                 throw wrapGremlinError('Failed to fetch service risks', error);
             }
         }
@@ -74,7 +72,6 @@ export function createGetServiceStatusChecksTool(api: GremlinApi) {
             try {
                 return await api.getServiceStatusChecks(serviceId, teamId);
             } catch (error) {
-                console.error(`Error fetching service status checks`, error);
                 throw wrapGremlinError('Failed to fetch service status checks', error);
             }
         }
@@ -103,7 +100,6 @@ export function createListServicesTool(api: GremlinApi) {
 
           return services;
       } catch (error) {
-        console.error(`Error fetching services`, error);
         throw wrapGremlinError('Failed to fetch services', error);
       }
 

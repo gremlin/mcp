@@ -1,5 +1,6 @@
 import TTLCache from '@isaacs/ttlcache';
 import { authorizationHeader, type GremlinCredential } from '../auth/credential';
+import { log } from '../log';
 import { meteredFetch } from '../metrics';
 
 
@@ -586,9 +587,10 @@ export class GremlinApi {
     });
   }
 
-  async getSelf(): Promise<Self> {
+  async getSelf({ signal }: { signal?: AbortSignal } = {}): Promise<Self> {
     return this.jsonRequestWithRetry<Self>('users/self', {
       method: 'GET',
+      signal,
     });
   }
 
@@ -667,7 +669,7 @@ export class GremlinApi {
       try {
         return { status: response.status, contentType, isJsonBody: true, body: JSON.parse(text) };
       } catch (e) {
-        console.error(`GremlinApi#execute: labeled JSON but not parseable: falling back to raw text: ${e}`);
+        log.warn('response labeled JSON is not parseable; using raw text', { error: e });
       }
     }
 

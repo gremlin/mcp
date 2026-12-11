@@ -7,6 +7,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 import { SERVICE_NAME, startTelemetry } from '../../src/telemetry';
 import { SERVER_VERSION } from '../../src/server';
+import { stderrRecords } from './stderr-records';
 
 
 interface Export {
@@ -149,10 +150,14 @@ describe('startTelemetry', () => {
     diag.debug('probe');
     await stop();
 
-    expect(stderr).toHaveBeenCalledWith(expect.stringContaining('Unsupported OTLP protocol "grpc"'));
-    expect(stderr).toHaveBeenCalledWith('OpenTelemetry info: probe\n');
-    expect(stderr).toHaveBeenCalledWith('OpenTelemetry debug: probe\n');
-    expect(stdout).not.toHaveBeenCalledWith(expect.stringContaining('OpenTelemetry'));
+    expect(stderrRecords(stderr)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ level: 'WARN', message: expect.stringContaining('Unsupported OTLP protocol "grpc"') }),
+        expect.objectContaining({ level: 'INFO', message: 'probe', logger: 'opentelemetry' }),
+        expect.objectContaining({ level: 'DEBUG', message: 'probe', logger: 'opentelemetry' }),
+      ]),
+    );
+    expect(stdout).not.toHaveBeenCalledWith(expect.stringContaining('probe'));
     // The unsupported protocol falls back rather than dropping the export.
     expect(collector.exports.map((e) => e.contentType)).toEqual(['application/x-protobuf']);
   });

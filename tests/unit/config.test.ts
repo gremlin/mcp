@@ -9,6 +9,7 @@ import {
   type Env,
 } from '../../src/config';
 import { isTrustedSource } from '../../src/http/source-limits';
+import { stderrRecords } from './stderr-records';
 
 const HOSTED: Env = {
   GREMLIN_MCP_RESOURCE_URL: 'https://mcp.gremlin.com',
@@ -249,7 +250,9 @@ describe('loadOrExit', () => {
 
     expect(() => loadOrExit(loadStdioConfig)).toThrow('exited');
     expect(exit).toHaveBeenCalledWith(1);
-    expect(stderr).toHaveBeenCalledWith('Invalid configuration:\n  GREMLIN_API_KEY is required\n');
+    expect(stderrRecords(stderr)).toEqual([
+      expect.objectContaining({ level: 'ERROR', problems: ['GREMLIN_API_KEY is required'] }),
+    ]);
   });
 
   it('prints warnings and returns the config', () => {
@@ -258,6 +261,8 @@ describe('loadOrExit', () => {
     vi.stubEnv('GREMLIN_MCP_ENABLE_TELEMETRY', 'maybe');
 
     expect(loadOrExit(loadStdioConfig).apiKey).toBe('key');
-    expect(stderr).toHaveBeenCalledWith(expect.stringMatching(/^Warning: GREMLIN_MCP_ENABLE_TELEMETRY/));
+    expect(stderrRecords(stderr)).toEqual([
+      expect.objectContaining({ level: 'WARN', message: expect.stringMatching(/^GREMLIN_MCP_ENABLE_TELEMETRY/) }),
+    ]);
   });
 });
