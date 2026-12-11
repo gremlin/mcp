@@ -253,6 +253,14 @@ Add the following to your MCP settings:
 }
 ```
 
+### Claude plugin
+
+[`plugin/`](plugin) is the Gremlin plugin for Claude's directory. It references the hosted server
+at `https://mcp.gremlin.com/mcp`, the same URL as the Gremlin connector, and adds skills that
+tell Claude how to use its tools: reviewing a service's reliability, running a reliability test,
+and calling the API tools. Its version follows the server's; see [Version Bumps](#version-bumps).
+Check it with `claude plugin validate ./plugin`.
+
 
 ## Available Tools
 
@@ -464,7 +472,7 @@ make inspector
 make bump VERSION=patch   # or minor / major
 ```
 
-Updates the version everywhere it's hardcoded (`package.json`, `package-lock.json`, `src/server.ts`, `src/client/gremlin.ts`). Bump once per release, not on every PR. The release pipeline rejects a tag that doesn't match `package.json` or a version that's already on npm.
+Updates the version everywhere it's hardcoded (`package.json`, `package-lock.json`, `src/server.ts`, `src/client/gremlin.ts`, `plugin/.claude-plugin/plugin.json`). Bump once per release, not on every PR. The release pipeline rejects a tag that doesn't match `package.json` or a version that's already on npm.
 
 ### Publishing
 

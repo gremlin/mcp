@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Bumps the server version everywhere it's hardcoded:
-//   package.json, package-lock.json (x2), src/server.ts, src/client/gremlin.ts
+//   package.json, package-lock.json (x2), src/server.ts, src/client/gremlin.ts,
+//   plugin/.claude-plugin/plugin.json
 //
 // Usage: make bump VERSION=<major|minor|patch>
 import { readFileSync, writeFileSync } from "fs";
@@ -67,5 +68,11 @@ if (nextGremlin === gremlin) {
 } else {
   writeFileSync(gremlinPath, nextGremlin);
 }
+
+// plugin/.claude-plugin/plugin.json — the Claude plugin releases with the server it connects to
+const pluginPath = path.join(root, "plugin/.claude-plugin/plugin.json");
+const plugin = JSON.parse(readFileSync(pluginPath, "utf8"));
+plugin.version = newVersion;
+writeFileSync(pluginPath, JSON.stringify(plugin, null, 2) + "\n");
 
 console.log(`Bumped version: ${oldVersion} -> ${newVersion} (${bumpType})`);
