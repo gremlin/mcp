@@ -162,7 +162,8 @@ function sendUnauthorized(
  * credentials produce two distinct servers, which is the property that keeps one user's cached
  * responses away from another.
  */
-export type ServerFactory = (credential: GremlinCredential) => McpServer;
+/** Builds the server for one request, given its credential and the User-Agent its client sent. */
+export type ServerFactory = (credential: GremlinCredential, clientUserAgent: string | undefined) => McpServer;
 
 /**
  * Turns a client's access token into a credential this server may use, or explains why it cannot.
@@ -257,8 +258,8 @@ function credentialOf(authInfo: AuthInfo | undefined): GremlinCredential {
 export function createMcpHttpApp(
   {
     config,
-    createServerForCredential = (credential) =>
-      createGremlinMcpServer(credential, config.serviceUrl, { perRequest: true }),
+    createServerForCredential = (credential, clientUserAgent) =>
+      createGremlinMcpServer(credential, config.serviceUrl, { perRequest: true, clientUserAgent }),
     validateCredential,
     reapCredentialCaches = () => {},
   }: {
@@ -294,12 +295,16 @@ export function createMcpHttpApp(
 
   // A 2025-era request is answered with the unsupported-protocol-version error, which names the
   // revisions served. Those are reported here too, one line each, since every 2025 client sends one.
-  const mcp = createMcpHandler(({ authInfo }) => createServerForCredential(credentialOf(authInfo)), {
-    legacy: 'reject',
-    // Quoted, since the message can carry text from the request, and cut short, since that text
-    // can be most of a 4 MiB body.
-    onerror: (error) => process.stderr.write(`MCP handler: ${JSON.stringify(error.message.slice(0, 1024))}\n`),
-  });
+  const mcp = createMcpHandler(
+    ({ authInfo, requestInfo }) =>
+      createServerForCredential(credentialOf(authInfo), requestInfo?.headers.get('user-agent') ?? undefined),
+    {
+      legacy: 'reject',
+      // Quoted, since the message can carry text from the request, and cut short, since that text
+      // can be most of a 4 MiB body.
+      onerror: (error) => process.stderr.write(`MCP handler: ${JSON.stringify(error.message.slice(0, 1024))}\n`),
+    },
+  );
 
   const serveMcp = toNodeHandler(
     {

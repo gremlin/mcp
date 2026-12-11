@@ -25,7 +25,7 @@ export const SERVER_VERSION = '4.0.0';
 export function createGremlinMcpServer(
   credential: GremlinCredential,
   serviceUrl: string,
-  { perRequest = false }: { perRequest?: boolean } = {},
+  { perRequest = false, clientUserAgent }: { perRequest?: boolean; clientUserAgent?: string } = {},
 ): McpServer {
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
@@ -34,7 +34,7 @@ export function createGremlinMcpServer(
     { capabilities: { tools: { listChanged: false }, resources: { listChanged: false } } },
   );
 
-  const api = new GremlinApi(credential, serviceUrl, { cacheResponses: !perRequest });
+  const api = new GremlinApi(credential, serviceUrl, { cacheResponses: !perRequest, clientUserAgent });
 
   registerResources(server, api);
   registerTools(server, api);

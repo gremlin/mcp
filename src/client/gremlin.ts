@@ -341,6 +341,9 @@ function buildHttpError(status: number, body: string): GremlinApiError {
   return new GremlinApiError(`${base}${guidance}`, { isInputError, statusCode: status, noRetry });
 }
 
+/** Carries the User-Agent of the MCP client we are acting for, since our own replaces it upstream. */
+export const CLIENT_USER_AGENT_HEADER = 'X-Forwarded-User-Agent';
+
 export class GremlinApi {
   private userAgent = "@gremlin/gremlin-mcp/4.0.0";
   private fetch = meteredFetch();
@@ -355,6 +358,8 @@ export class GremlinApi {
    */
   private readonly cache?: TTLCache<string, unknown>;
 
+  private readonly clientUserAgent?: string;
+
   /**
    * @param credential whose access this instance acts with. Required, and deliberately so: in the
    *     hosted server there is no correct process-wide default, and a parameter that can be
@@ -363,12 +368,15 @@ export class GremlinApi {
    * @param serviceUrl the Gremlin API base URL, including the version prefix (`GREMLIN_SERVICE_URL`)
    * @param cacheResponses false for an instance that serves one request: nothing could read its
    *     cache, and each entry's timer would hold the response in memory for ten minutes regardless
+   * @param clientUserAgent the User-Agent the MCP client sent us, forwarded as
+   *     {@link CLIENT_USER_AGENT_HEADER}; absent over stdio, where there is none
    */
   constructor(
     private readonly credential: GremlinCredential,
     readonly serviceUrl: string,
-    { cacheResponses = true }: { cacheResponses?: boolean } = {},
+    { cacheResponses = true, clientUserAgent }: { cacheResponses?: boolean; clientUserAgent?: string } = {},
   ) {
+    this.clientUserAgent = clientUserAgent;
     if (cacheResponses) this.cache = new TTLCache<string, unknown>();
   }
 
@@ -700,6 +708,7 @@ export class GremlinApi {
             'Content-Type': 'application/json',
             'Authorization': await authorizationHeader(this.credential, fresh),
             'User-Agent': this.userAgent,
+            ...(this.clientUserAgent && { [CLIENT_USER_AGENT_HEADER]: this.clientUserAgent }),
             ...fetchOptions.headers,
         },
     });
