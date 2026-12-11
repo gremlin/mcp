@@ -1,14 +1,13 @@
-import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { type IncomingMessage, type ServerResponse } from 'node:http';
 
-import { NodeStreamableHTTPServerTransport } from '@modelcontextprotocol/node';
+import { toNodeHandler } from '@modelcontextprotocol/node';
+import { createMcpHandler, type AuthInfo, type JSONRPCMessage } from '@modelcontextprotocol/server';
 
 import {
   credentialFingerprint,
-  credentialSlot,
   delegatedCredential,
+  exchangedOnly,
   oauthCredential,
-  type CredentialSlot,
   type GremlinCredential,
 } from '../auth/credential';
 import { TokenExchanger } from '../auth/token-exchange';
@@ -20,7 +19,7 @@ import {
 } from '../auth/protected-resource';
 import { GremlinApi, GremlinApiError } from '../client/gremlin';
 import { log, logger } from '../log';
-import { createMcpMetrics, type RejectionReason, type SessionEndReason } from '../metrics';
+import { createMcpMetrics, type RejectionReason } from '../metrics';
 import { createGremlinMcpServer } from '../server';
 import { isRegisteredTool } from '../tools/index';
 import { accessLogRequest, type AccessLogContext, type AccessLogRequest } from './access-log';
@@ -32,64 +31,26 @@ import type { McpServer } from '@modelcontextprotocol/server';
 
 const MCP_PATH = '/mcp';
 const HEALTH_PATH = '/healthz';
-const SESSION_HEADER = 'mcp-session-id';
 
 const accessLog = logger('gremlin-mcp.access');
-
-/**
- * One authenticated user's live MCP session.
- *
- * <p>`subject` is what makes the session belong to somebody. A session id alone is a bearer
- * credential of its own: anyone who learns one could otherwise attach to that session and act as
- * its owner, because the server would have no reason to look at the token again after the first
- * request. Binding the session to the user behind the credential means a stolen session id is
- * useless without a credential that resolves to that same user.
- */
-interface Session {
-  transport: NodeStreamableHTTPServerTransport;
-  /**
-   * The user this session belongs to, from {@link CredentialIdentity}.
-   *
-   * <p>Not the credential. A session id alone is a bearer credential once established -- nothing
-   * would look at the token again after initialize -- so attaching requires presenting a credential
-   * that resolves to this same subject. Binding to the token itself instead meant an hourly refresh
-   * looked exactly like a different caller.
-   */
-  subject: string;
-  /**
-   * The credential the session's server authenticates with, scoped to each request it serves.
-   *
-   * <p>The subject above says who may use this session; this says with whose authority it acts.
-   * They are decided at the same point and must not drift: the server is built once, so without
-   * the slot it would keep exercising the token that opened the session long after the caller
-   * stopped presenting it. Scoped rather than stored, so two requests overlapping mid-rotation
-   * each resolve their own. See {@link CredentialSlot}.
-   */
-  credential: CredentialSlot;
-  /** From `performance.now()`, which unlike the wall clock cannot step backwards mid-session. */
-  startedAt: number;
-  lastSeen: number;
-}
-
-
-/**
- * How long a session survives without traffic.
- *
- * <p>Shorter than the one-hour access token deliberately: an abandoned session should not pin a
- * server object for longer than the credential that created it is even valid.
- */
-const SESSION_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 
 const RATE_WINDOW_MS = 60 * 1000;
 
 /**
- * How long a validation outcome is trusted.
+ * How long a validation outcome is trusted before the credential is checked again.
  *
- * <p>Short. This is not an authorization cache -- every tool call is still authorized by the API on
- * its own merits -- it only avoids re-probing on the reconnect storms a client can produce. Long
- * enough to absorb those, short enough that a revoked token stops opening new sessions promptly.
+ * <p>Not an authorization cache: every tool call is still authorized by the API on its own merits.
+ * Checking again re-exchanges only once the exchanged token has expired, so a token revoked at the
+ * authorization server stops being accepted when its exchanged token does, within five minutes.
  */
 const VALIDATION_TTL_MS = 60 * 1000;
+
+/**
+ * How long a credential that validated is remembered as known, so that re-checking it once its
+ * outcome expires is not counted against its source's validation limit. As long as the hour an
+ * access token lives.
+ */
+const KNOWN_CREDENTIAL_TTL_MS = 60 * 60 * 1000;
 
 /**
  * Non-globally-routable ranges, which are our own infrastructure rather than a caller.
@@ -145,8 +106,6 @@ function sourceKey(req: IncomingMessage): string {
   return socketAddress && isRoutable(socketAddress) ? socketAddress : 'unattributed';
 }
 
-
-
 /**
  * Rejects a browser-originated request to the MCP endpoint.
  *
@@ -165,19 +124,6 @@ function originIsAcceptable(req: IncomingMessage, allowed: string[]): boolean {
   const origin = req.headers.origin;
   if (!origin) return true;
   return allowed.includes(origin);
-}
-
-function sessionIdFrom(req: IncomingMessage): string | undefined {
-  const header = req.headers[SESSION_HEADER];
-  return Array.isArray(header) ? header[0] : header;
-}
-
-/** Constant-time compare, so a subject cannot be recovered by timing the mismatch. */
-function subjectMatches(a: string, b: string): boolean {
-  const left = Buffer.from(a);
-  const right = Buffer.from(b);
-  if (left.length !== right.length) return false;
-  return timingSafeEqual(left, right);
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
@@ -233,25 +179,19 @@ export type ServerFactory = (credential: GremlinCredential) => McpServer;
 export type CredentialValidator = (accessToken: string) => Promise<ValidationOutcome>;
 
 export type ValidationOutcome =
-  | { status: 'ok'; identity: CredentialIdentity; credential: GremlinCredential }
+  | {
+      status: 'ok';
+      credential: GremlinCredential;
+      /** Who the API says the user is, for the access log. Absent when it could not say. */
+      user?: ApiUser;
+    }
   | { status: 'invalid' }
   | { status: 'forbidden' }
   | { status: 'unavailable' };
 
-/**
- * Who a credential belongs to.
- *
- * <p>`subject` is what a session is bound to. It has to be the *user*, not the credential: Claude
- * refreshes its access token about hourly, so binding to the token meant every legitimate session
- * was rejected an hour after it opened, with `invalid_token`, and a fresh server, API client and
- * cache allocated in its place. The security property is unchanged -- a leaked session id still
- * needs a credential resolving to the same user -- and it now survives rotation, which is the
- * whole point of having refresh tokens.
- */
-export interface CredentialIdentity {
-  subject: string;
-  /** Who the API says the user is. Absent when it could not say, and `subject` is a fingerprint. */
-  user?: { companyId: string; userId: string };
+export interface ApiUser {
+  companyId: string;
+  userId: string;
 }
 
 /**
@@ -260,13 +200,8 @@ export interface CredentialIdentity {
  * <p>The exchange is the validation: the authorization server refuses a token that is expired,
  * revoked, or minted elsewhere, so success is proof of all three without ever *using* the client's
  * credential.
- *
- * <p>`getSelf` runs with the *exchanged* token, only to learn the subject a session binds to.
  */
-export function exchangeForApiCredential(
-  exchanger: TokenExchanger,
-  serviceUrl: string,
-): CredentialValidator {
+export function exchangeForApiCredential(exchanger: TokenExchanger, serviceUrl: string): CredentialValidator {
   return async (accessToken) => {
     const exchanged = await exchanger.exchange(accessToken);
     if (!exchanged.ok) {
@@ -277,7 +212,8 @@ export function exchangeForApiCredential(
           : { status: 'unavailable' };
     }
 
-    const credential = delegatedCredential(accessToken, async () => {
+    const credential = delegatedCredential(accessToken, async (fresh) => {
+      if (fresh) exchanger.forget(accessToken);
       const current = await exchanger.exchange(accessToken);
       if (!current.ok) {
         throw new GremlinApiError('Token exchange failed', {
@@ -289,47 +225,63 @@ export function exchangeForApiCredential(
       return current.accessToken;
     });
 
+    // Only the access log reads who this is, so failing to find out is not a reason to refuse a
+    // user the authorization server just accepted. Cached with the rest of the outcome, so this is
+    // one call per credential per VALIDATION_TTL_MS, not one per request.
     try {
       const self = await new GremlinApi(credential, serviceUrl).getSelf();
-      return {
-        status: 'ok',
-        identity: {
-          subject: `${self.company_id}:${self.user_id}`,
-          user: { companyId: self.company_id, userId: self.user_id },
-        },
-        credential,
-      };
-    } catch (error) {
-      const status = error instanceof GremlinApiError ? error.statusCode : undefined;
-      if (status === 401 || status === 403) {
-        // The exchange succeeded but the derived token was refused -- an upstream disagreement,
-        // not a verdict on the client's token, which the authorization server already accepted.
-        exchanger.forget(accessToken);
-        return { status: 'unavailable' };
-      }
-      return {
-        status: 'ok',
-        // The API could not say who this is, which is not evidence about the token. Binding to
-        // the credential's fingerprint costs surviving a refresh, but the alternative is refusing
-        // a user whose connector is working.
-        identity: { subject: credentialFingerprint(credential) },
-        credential,
-      };
+      return { status: 'ok', credential, user: { companyId: self.company_id, userId: self.user_id } };
+    } catch {
+      return { status: 'ok', credential };
     }
   };
 }
 
-export interface McpHttpApp {
-  handle: (req: IncomingMessage, res: ServerResponse) => void;
-  reapIdleSessions: () => void;
-  closeAll: () => Promise<void>;
-  sessionCount: () => number;
+/**
+ * Calls `onRefused` when the credential's exchange is refused outright, so the client's next request
+ * gets the 401 that sends it to reauthorize, rather than a tool error per call until its cached
+ * validation lapses.
+ */
+function refusedAsInvalid(credential: GremlinCredential, onRefused: () => void): GremlinCredential {
+  if (credential.kind !== 'delegated') return credential;
+  return delegatedCredential(credential.value, async (fresh) => {
+    try {
+      return await credential.resolve(fresh);
+    } catch (error) {
+      if (error instanceof GremlinApiError && error.statusCode === 401) onRefused();
+      throw error;
+    }
+  });
 }
 
+export interface McpHttpApp {
+  handle: (req: IncomingMessage, res: ServerResponse) => void;
+  /** Drops expired validation and credential cache entries. */
+  reapCaches: () => void;
+  close: () => Promise<void>;
+}
+
+/** Where a request's credential rides from the authentication above to the server factory. */
+const CREDENTIAL_KEY = 'gremlinCredential';
+
+function credentialOf(authInfo: AuthInfo | undefined): GremlinCredential {
+  const credential = authInfo?.extra?.[CREDENTIAL_KEY];
+  if (!credential) throw new Error('MCP request reached the server factory without a credential');
+  return exchangedOnly(credential as GremlinCredential);
+}
+
+/**
+ * The hosted MCP endpoint, serving protocol revision 2026-07-28 only.
+ *
+ * <p>The revision is stateless: every request names its protocol version and client capabilities,
+ * so each one is authenticated on its own and answered by a server built for it alone. Nothing
+ * about a user outlives their request here, which is what lets any replica serve any request.
+ */
 export function createMcpHttpApp(
   {
     config,
-    createServerForCredential = (credential) => createGremlinMcpServer(credential, config.serviceUrl),
+    createServerForCredential = (credential) =>
+      createGremlinMcpServer(credential, config.serviceUrl, { perRequest: true }),
     validateCredential,
     reapCredentialCaches = () => {},
     writeAccessLog = (request) =>
@@ -338,23 +290,13 @@ export function createMcpHttpApp(
     config: HttpAppConfig;
     createServerForCredential?: ServerFactory;
     validateCredential: CredentialValidator;
-    /** Swept on the same tick as idle sessions; see {@link TokenExchanger.reapExpired}. */
+    /** Swept on the same tick as the validation cache; see {@link TokenExchanger.reapExpired}. */
     reapCredentialCaches?: () => void;
     /** One call per request when its response closes. Injectable so tests can read the lines. */
     writeAccessLog?: (request: AccessLogRequest) => void;
   },
 ): McpHttpApp {
-  const sessions = new Map<string, Session>();
   const telemetry = createMcpMetrics('http');
-
-  // Several paths end the same session, e.g. a reap and then the transport's close callback, so
-  // only the first one counts.
-  function endSession(id: string, reason: SessionEndReason): void {
-    const session = sessions.get(id);
-    if (!session) return;
-    sessions.delete(id);
-    telemetry.sessionEnded(session.startedAt, reason);
-  }
 
   /**
    * Validation outcomes keyed by credential fingerprint, with the time they were recorded.
@@ -362,6 +304,12 @@ export function createMcpHttpApp(
    * <p>Per-instance for the same reason the rate counters are.
    */
   const validated = new Map<string, { outcome: ValidationOutcome; at: number }>();
+  // When each credential last validated. Kept apart from `validated` so the hour it is remembered
+  // for holds a timestamp, not the credential and the client's token inside it.
+  const knownSince = new Map<string, number>();
+  // One validation per credential at a time: parallel first requests share it, so they cost one
+  // slot of their source's limit and one exchange rather than one each.
+  const validating = new Map<string, Promise<ValidationOutcome>>();
 
   const { trustedSources } = config;
   const validationLimiter = new SourceRateLimiter(
@@ -370,26 +318,50 @@ export function createMcpHttpApp(
     config.maxValidationsPerMinuteTrusted,
     trustedSources,
   );
-  const newSessionLimiter = new SourceRateLimiter(
-    RATE_WINDOW_MS,
-    config.maxNewSessionsPerMinute,
-    config.maxNewSessionsPerMinuteTrusted,
-    trustedSources,
+
+  // A 2025-era request is answered with the unsupported-protocol-version error, which names the
+  // revisions served. Those are reported here too, one line each, since every 2025 client sends one.
+  const mcp = createMcpHandler(({ authInfo }) => createServerForCredential(credentialOf(authInfo)), {
+    legacy: 'reject',
+    // Cut short, since the message can carry most of a 4 MiB request body.
+    onerror: (error) => log.warn('MCP handler error', { reason: error.message.slice(0, 1024) }),
+  });
+
+  const serveMcp = toNodeHandler(
+    {
+      fetch: async (request, options) => {
+        const operations = telemetry.operations(isRegisteredTool);
+        for (const message of jsonRpcMessages(await readJson(request.clone()))) {
+          operations.received(message);
+        }
+        let response: Response | undefined;
+        try {
+          response = await mcp.fetch(request, options);
+          if (!request.signal.aborted && response.headers.get('content-type')?.startsWith('application/json')) {
+            for (const message of jsonRpcMessages(await readJson(response.clone()))) {
+              operations.sent(message);
+            }
+          }
+          return response;
+        } finally {
+          // A client that went away gets no answer, whatever the handler produced; 499 is the
+          // handler's answer to a request it was closed under, at shutdown.
+          if (request.signal.aborted) operations.abandon('transport_error');
+          else if (response?.status === 499) operations.abandon('session_closed');
+        }
+      },
+    },
+    {
+      onerror: (error) => log.error('MCP request failed', { error }),
+    },
   );
 
   /**
    * Confirms the credential is real before anything is allocated for it.
    *
-   * <p>Previously a well-formed `gremlin_oat_` prefix was enough to get an McpServer with every
-   * tool registered, a GremlinApi and a response cache, parked in the session map for thirty idle
-   * minutes -- and the token was not checked against the API until the first tool call. So junk
-   * tokens could fill the table to the session ceiling and every subsequent connection got a 503,
-   * including ones that would have authenticated. The per-source rate limit bounds the rate, not
-   * the total, and a handful of addresses sustains a full table inside the idle window.
-   *
    * <p>Caching negatives as well as positives is deliberate: a flood of distinct junk tokens is the
-   * case worth cheapening, and each distinct token is one upstream probe rather than one per
-   * request. `users/self` is the smallest authenticated call the API offers.
+   * case worth cheapening, and each distinct token is one upstream exchange rather than one per
+   * request.
    *
    * <p>See {@link CredentialValidator} for why only a definite rejection counts as a failure.
    */
@@ -402,36 +374,52 @@ export function createMcpHttpApp(
     if (cached && Date.now() - cached.at < VALIDATION_TTL_MS) {
       return cached.outcome;
     }
-    // Only a miss goes upstream, so only a miss is counted -- and it is counted before the call, so
-    // a source over its bound costs the authorization server nothing.
-    if (validationLimiter.exceeded(source, Date.now())) {
+    const inFlight = validating.get(fingerprint);
+    if (inFlight) return inFlight;
+    // Only an unknown credential is counted, and before the call, so a source over its bound costs
+    // the authorization server nothing. Re-checking a credential that validated before is a user
+    // still working, not a flood: counting it would throttle every user behind one busy address.
+    const known = knownSince.has(fingerprint);
+    if (!known && validationLimiter.exceeded(source, Date.now())) {
       return { status: 'throttled' };
     }
 
-    const outcome = await validateCredential(accessToken);
-    // `unavailable` says nothing about the token, so caching it would extend an
-    // authorization-server blip into a longer outage of our own.
-    if (outcome.status !== 'unavailable') {
-      validated.set(fingerprint, { outcome, at: Date.now() });
+    const validation = (async () => {
+      const outcome = await validateCredential(accessToken);
+      if (known && outcome.status === 'unavailable') {
+        // A known credential is exempt so that its user keeps working, not so that its re-checks can
+        // hammer an authorization server that is already failing them: count this one, and drop
+        // what made it known so the next re-check is counted before it is made.
+        validationLimiter.exceeded(source, Date.now());
+        knownSince.delete(fingerprint);
+      }
+      // `unavailable` says nothing about the token, so caching it would extend an
+      // authorization-server blip into a longer outage of our own.
+      if (outcome.status !== 'unavailable') {
+        validated.set(fingerprint, { outcome, at: Date.now() });
+      }
+      if (outcome.status === 'ok') knownSince.set(fingerprint, Date.now());
+      else knownSince.delete(fingerprint);
+      return outcome;
+    })();
+    validating.set(fingerprint, validation);
+    try {
+      return await validation;
+    } finally {
+      validating.delete(fingerprint);
     }
-    return outcome;
   }
 
-  function reapIdleSessions(): void {
+  function reapCaches(): void {
     reapCredentialCaches();
-    // The validation cache is swept on the same tick, so it cannot grow without bound under a
-    // flood of distinct tokens -- which is the very traffic this cache exists to absorb.
-    const validationCutoff = Date.now() - VALIDATION_TTL_MS;
+    // Swept on a timer, so it cannot grow without bound under a flood of distinct tokens -- which
+    // is the very traffic this cache exists to absorb.
+    const now = Date.now();
     for (const [fingerprint, entry] of validated) {
-      if (entry.at < validationCutoff) validated.delete(fingerprint);
+      if (now - entry.at > VALIDATION_TTL_MS) validated.delete(fingerprint);
     }
-
-    const cutoff = Date.now() - SESSION_IDLE_TIMEOUT_MS;
-    for (const [id, session] of sessions) {
-      if (session.lastSeen < cutoff) {
-        endSession(id, 'reaped');
-        void session.transport.close();
-      }
+    for (const [fingerprint, at] of knownSince) {
+      if (now - at > KNOWN_CREDENTIAL_TTL_MS) knownSince.delete(fingerprint);
     }
   }
 
@@ -449,8 +437,6 @@ export function createMcpHttpApp(
     // Read before any check, so a refused request is still attributed to what it presented.
     const token = bearerTokenFrom(req.headers.authorization);
     if (token) context.authenticated = true;
-    const sessionId = sessionIdFrom(req);
-    context.session = sessionId;
 
     if (!originIsAcceptable(req, config.allowedOrigins)) {
       reject('origin_rejected');
@@ -472,8 +458,9 @@ export function createMcpHttpApp(
     }
 
     // Keyed on the client's token, so a flood of distinct junk tokens costs one exchange each
-    // rather than one per request. The session binds to the subject that comes back.
+    // rather than one per request.
     const fingerprint = credentialFingerprint(oauthCredential(token));
+    context.fingerprint = fingerprint;
 
     const outcome = await identify(token, fingerprint, source);
     if (outcome.status === 'throttled') {
@@ -520,116 +507,21 @@ export function createMcpHttpApp(
       });
       return;
     }
-    const { identity, credential } = outcome;
-    context.identity = identity;
-
-    if (sessionId) {
-      const existing = sessions.get(sessionId);
-      if (!existing) {
-        // Unknown, or reaped. Let the client start a new one rather than failing opaquely.
-        reject('session_not_found');
-        sendJson(res, 404, {
-          jsonrpc: '2.0',
-          error: { code: -32001, message: 'Session not found' },
-          id: null,
-        });
-        return;
-      }
-      if (!subjectMatches(existing.subject, identity.subject)) {
-        // Right session id, different user. Either a stolen id or a credential belonging to
-        // somebody else; in both cases continuing would let this caller act as the session's owner.
-        //
-        // Compared on the subject rather than the credential, so Claude refreshing its access
-        // token -- which it does about hourly -- is not mistaken for a different caller.
-        reject('subject_mismatch');
-        sendUnauthorized(res, config.resourceUrl, {
-          error: 'invalid_token',
-          description: 'Session belongs to a different user',
-        });
-        return;
-      }
-      // Same user, so this credential may drive this session -- and from here on it is the one it
-      // drives it with. The check above decides *whether* the caller may proceed; this decides
-      // with *whose* authority, and the two have to be the same credential or the session ends up
-      // authenticating against the current token while acting on an earlier one. A narrowed
-      // reissue takes effect from this request, and the session no longer depends on a token the
-      // caller has already rotated away from.
-      existing.lastSeen = Date.now();
-      // Served with the credential this request authenticated with -- scoped to the call, so a
-      // concurrent request mid-rotation cannot lend this one its authority or borrow this one's.
-      await existing.credential.during(credential, () =>
-        existing.transport.handleRequest(req, res),
-      );
-      return;
-    }
-
-    // No session id: a fresh initialize, which is the expensive path. Both bounds below run before
-    // anything is allocated.
-    if (newSessionLimiter.exceeded(source, Date.now())) {
-      reject('throttled_session');
-      sendJson(
-        res,
-        429,
-        {
-          jsonrpc: '2.0',
-          error: { code: -32000, message: 'Too many new sessions, retry shortly' },
-          id: null,
-        },
-        { 'Retry-After': '60' },
-      );
-      return;
-    }
-    if (sessions.size >= config.maxSessions) {
-      reject('at_capacity');
-      log.warn('refusing new session: at capacity', { sessions: sessions.size, max: config.maxSessions });
-      sendJson(
-        res,
-        503,
-        {
-          jsonrpc: '2.0',
-          error: { code: -32000, message: 'Server at capacity, retry shortly' },
-          id: null,
-        },
-        { 'Retry-After': '30' },
-      );
-      return;
-    }
-
-    // Build a server and API client bound to this user alone -- see createGremlinMcpServer for why
-    // sharing either across users cannot be done safely.
-    //
-    // Bound through a slot rather than to this credential directly: the server outlives the token
-    // that opened the session, and the attach path above replaces what the slot holds each time
-    // the caller reauthenticates.
-    const slot = credentialSlot(credential);
-
-    const transport = new NodeStreamableHTTPServerTransport({
-      sessionIdGenerator: () => randomUUID(),
-      onsessioninitialized: (id: string) => {
-        // The id the initialize created, so the request that opened a session is attributable to it.
-        context.session = id;
-        sessions.set(id, {
-          transport,
-          subject: identity.subject,
-          credential: slot,
-          startedAt: performance.now(),
-          lastSeen: Date.now(),
-        });
-        telemetry.sessionStarted();
+    context.user = outcome.user;
+    // Read by the server factory, which builds a server and API client bound to this user alone --
+    // see createGremlinMcpServer for why sharing either across users cannot be done safely.
+    (req as IncomingMessage & { auth?: AuthInfo }).auth = {
+      token,
+      clientId: '',
+      scopes: [],
+      extra: {
+        [CREDENTIAL_KEY]: refusedAsInvalid(outcome.credential, () => {
+          validated.set(fingerprint, { outcome: { status: 'invalid' }, at: Date.now() });
+          knownSince.delete(fingerprint);
+        }),
       },
-      onsessionclosed: (id: string) => {
-        endSession(id, 'closed');
-      },
-    });
-
-    transport.onclose = () => {
-      if (transport.sessionId) endSession(transport.sessionId, 'closed');
     };
-
-    const server = createServerForCredential(slot.credential);
-    await server.connect(transport);
-    telemetry.observeOperations(transport, isRegisteredTool);
-    await slot.during(credential, () => transport.handleRequest(req, res));
+    await serveMcp(req, res);
   }
 
   function handle(req: IncomingMessage, res: ServerResponse): void {
@@ -663,7 +555,7 @@ export function createMcpHttpApp(
     }
 
     if (url.pathname === HEALTH_PATH) {
-      sendJson(res, 200, { status: 'ok', sessions: sessions.size });
+      sendJson(res, 200, { status: 'ok' });
       return;
     }
 
@@ -685,12 +577,22 @@ export function createMcpHttpApp(
     });
   }
 
-  async function closeAll(): Promise<void> {
-    for (const [id, session] of sessions) {
-      endSession(id, 'shutdown');
-      await session.transport.close();
-    }
-  }
+  return { handle, reapCaches, close: () => mcp.close() };
+}
 
-  return { handle, reapIdleSessions, closeAll, sessionCount: () => sessions.size };
+async function readJson(message: Request | Response): Promise<unknown> {
+  try {
+    return await message.json();
+  } catch {
+    return undefined;
+  }
+}
+
+/** The JSON-RPC messages in a body: one, a batch, or none when it is not JSON-RPC. */
+function jsonRpcMessages(body: unknown): JSONRPCMessage[] {
+  const candidates = Array.isArray(body) ? body : [body];
+  return candidates.filter(
+    (candidate): candidate is JSONRPCMessage =>
+      typeof candidate === 'object' && candidate !== null && (candidate as { jsonrpc?: unknown }).jsonrpc === '2.0',
+  );
 }

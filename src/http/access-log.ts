@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { RejectionReason } from '../metrics';
 import { SERVER_VERSION } from '../server';
 
-import type { CredentialIdentity } from './app';
+import type { ApiUser } from './app';
 
 /**
  * What the request handler learned about a request, filled in as it goes.
@@ -21,9 +21,11 @@ export interface AccessLogContext {
   source: string;
   /** Set once the request presents an OAuth access token. */
   authenticated?: true;
-  identity?: CredentialIdentity;
+  /** The presented token's fingerprint, once it has one. */
+  fingerprint?: string;
+  /** Who the API says the user is, once the token has validated. */
+  user?: ApiUser;
   rejection?: RejectionReason;
-  session?: string;
 }
 
 /**
@@ -45,10 +47,9 @@ export interface AccessLogRequest {
   auth_type?: 'OAUTH_TOKEN';
   company_id?: string;
   user_id?: string;
-  /** Who the session is bound to when the API could not say who the user is. */
+  /** The presented token's fingerprint, when the API could not say who the user is. */
   credential_fingerprint?: string;
   access_denied_reason?: RejectionReason;
-  mcp_session_id?: string;
   remote_address: string;
   /** The response closed before it was fully sent, e.g. the client hung up on a stream. */
   aborted?: true;
@@ -74,7 +75,6 @@ export function accessLogRequest(
   startedAt: Date,
   durationMs: number,
 ): AccessLogRequest {
-  const user = context.identity?.user;
   return {
     method: req.method ?? 'GET',
     path: context.path,
@@ -85,10 +85,10 @@ export function accessLogRequest(
     source_version: SERVER_VERSION,
     request_headers: loggedHeaders(req),
     ...(context.authenticated && { auth_type: 'OAUTH_TOKEN' }),
-    ...(user && { company_id: user.companyId, user_id: user.userId }),
-    ...(context.identity && !user && { credential_fingerprint: context.identity.subject }),
+    ...(context.user
+      ? { company_id: context.user.companyId, user_id: context.user.userId }
+      : context.fingerprint && { credential_fingerprint: context.fingerprint }),
     ...(context.rejection && { access_denied_reason: context.rejection }),
-    ...(context.session && { mcp_session_id: context.session }),
     remote_address: context.source,
     ...(!res.writableFinished && { aborted: true }),
   };

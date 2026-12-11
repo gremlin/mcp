@@ -343,18 +343,18 @@ function buildHttpError(status: number, body: string): GremlinApiError {
 }
 
 export class GremlinApi {
-  private userAgent = "@gremlin/gremlin-mcp/3.0.0";
+  private userAgent = "@gremlin/gremlin-mcp/4.0.0";
   private fetch = meteredFetch();
 
   /**
-   * Response cache, keyed on URL alone.
+   * Response cache, keyed on URL alone; absent when the instance serves a single request.
    *
    * That key is only safe because this cache is per-instance and an instance belongs to exactly
    * one credential -- see the constructor. A process-wide GremlinApi would serve one user's teams,
    * services and reports to the next user who asked for the same URL, for the full ten minutes,
    * and every response would look perfectly valid.
    */
-  private cache = new TTLCache<string, unknown>();
+  private readonly cache?: TTLCache<string, unknown>;
 
   /**
    * @param credential whose access this instance acts with. Required, and deliberately so: in the
@@ -362,11 +362,16 @@ export class GremlinApi {
    *     omitted is one that will be. The locally-run server passes
    *     {@link apiKeyCredential} explicitly.
    * @param serviceUrl the Gremlin API base URL, including the version prefix (`GREMLIN_SERVICE_URL`)
+   * @param cacheResponses false for an instance that serves one request: nothing could read its
+   *     cache, and each entry's timer would hold the response in memory for ten minutes regardless
    */
   constructor(
     private readonly credential: GremlinCredential,
     readonly serviceUrl: string,
-  ) {}
+    { cacheResponses = true }: { cacheResponses?: boolean } = {},
+  ) {
+    if (cacheResponses) this.cache = new TTLCache<string, unknown>();
+  }
 
   async listUsers(): Promise<User[]> {
     return this.jsonRequestWithRetry<User[]>('users', {
@@ -690,15 +695,22 @@ export class GremlinApi {
     const { params, ...fetchOptions } = options;
     const urlString = this.buildUrl(path, params);
 
-    const response = await this.fetch(urlString, {
+    const send = async (fresh: boolean) => this.fetch(urlString, {
         ...fetchOptions,
         headers: {
             'Content-Type': 'application/json',
-            'Authorization': await authorizationHeader(this.credential),
+            'Authorization': await authorizationHeader(this.credential, fresh),
             'User-Agent': this.userAgent,
             ...fetchOptions.headers,
         },
     });
+    let response = await send(false);
+    // An exchanged token the API refuses may be revoked on its own while its user is not; one fresh
+    // exchange tells the two apart. Once only, so a second refusal is final.
+    if (response.status === 401 && this.credential.kind === 'delegated') {
+      await response.body?.cancel();
+      response = await send(true);
+    }
     if (!response.ok) {
       const body = await response.text().catch(() => '');
       throw buildHttpError(response.status, body);
@@ -772,7 +784,7 @@ export class GremlinApi {
     const { params, skipCache = false, ...rest } = options;
     const urlString = this.buildUrl(path, params);
 
-    if (!skipCache && this.cache.has(urlString)) {
+    if (!skipCache && this.cache?.has(urlString)) {
       return this.cache.get(urlString) as T;
     }
 
@@ -792,7 +804,7 @@ export class GremlinApi {
     }
 
     if (!skipCache) {
-      this.cache.set(urlString, data, { ttl: 10 * 60 * 1000 }); // Cache for 10 minutes
+      this.cache?.set(urlString, data, { ttl: 10 * 60 * 1000 }); // Cache for 10 minutes
     }
     return data;
   }

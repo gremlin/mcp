@@ -104,9 +104,6 @@ describe('loadHostedConfig', () => {
         resourceUrl: 'https://mcp.gremlin.com',
         authorizationServer: 'https://api.gremlin.com',
         allowedOrigins: [],
-        maxSessions: 2000,
-        maxNewSessionsPerMinute: 20,
-        maxNewSessionsPerMinuteTrusted: 1000,
         maxValidationsPerMinute: 60,
         maxValidationsPerMinuteTrusted: 3000,
       },
@@ -123,9 +120,6 @@ describe('loadHostedConfig', () => {
       GREMLIN_API_RESOURCE_URL: 'https://api.staging.gremlin.com/',
       GREMLIN_MCP_ALLOWED_ORIGINS: 'http://localhost:6274, http://localhost:3000',
       GREMLIN_MCP_TRUSTED_SOURCE_CIDRS: '160.79.104.0/21, 2001:db8::/32',
-      GREMLIN_MCP_MAX_SESSIONS: '10',
-      GREMLIN_MCP_MAX_NEW_SESSIONS_PER_MINUTE: '1',
-      GREMLIN_MCP_MAX_NEW_SESSIONS_PER_MINUTE_TRUSTED: '2',
       GREMLIN_MCP_MAX_VALIDATIONS_PER_MINUTE: '3',
       GREMLIN_MCP_MAX_VALIDATIONS_PER_MINUTE_TRUSTED: '4',
     });
@@ -137,9 +131,6 @@ describe('loadHostedConfig', () => {
       app: {
         authorizationServer: 'https://auth.staging.gremlin.com',
         allowedOrigins: ['http://localhost:6274', 'http://localhost:3000'],
-        maxSessions: 10,
-        maxNewSessionsPerMinute: 1,
-        maxNewSessionsPerMinuteTrusted: 2,
         maxValidationsPerMinute: 3,
         maxValidationsPerMinuteTrusted: 4,
       },
@@ -153,7 +144,7 @@ describe('loadHostedConfig', () => {
       problems(() =>
         loadHostedConfig({
           PORT: '70000',
-          GREMLIN_MCP_MAX_SESSIONS: 'lots',
+          GREMLIN_MCP_MAX_VALIDATIONS_PER_MINUTE: 'lots',
           GREMLIN_MCP_TRUSTED_SOURCE_CIDRS: '10.0.0.0/8, not-a-range',
         }),
       ),
@@ -163,7 +154,7 @@ describe('loadHostedConfig', () => {
       'GREMLIN_MCP_OAUTH_CLIENT_ID is required',
       'GREMLIN_MCP_OAUTH_CLIENT_SECRET is required',
       'GREMLIN_MCP_TRUSTED_SOURCE_CIDRS has "not-a-range", which is not an IP address or CIDR range',
-      'GREMLIN_MCP_MAX_SESSIONS must be a positive whole number',
+      'GREMLIN_MCP_MAX_VALIDATIONS_PER_MINUTE must be a positive whole number',
     ]);
   });
 
@@ -214,13 +205,19 @@ describe('loadHostedConfig', () => {
         ...HOSTED,
         GREMLIN_SERVICE_URL: secret,
         GREMLIN_AUTHORIZATION_SERVER: secret,
-        GREMLIN_MCP_MAX_SESSIONS: secret,
+        GREMLIN_MCP_MAX_VALIDATIONS_PER_MINUTE: secret,
         PORT: secret,
       }),
     );
 
     expect(reported).toHaveLength(4);
     expect(reported.join('\n')).not.toContain(secret);
+  });
+
+  it('says a retired session setting has no effect, rather than calling it a typo', () => {
+    const { warnings } = loadHostedConfig({ ...HOSTED, GREMLIN_MCP_MAX_SESSIONS: '2000' });
+
+    expect(warnings).toEqual(['GREMLIN_MCP_MAX_SESSIONS was retired in 4.0.0 with sessions and has no effect; remove it']);
   });
 
   it('warns about an API key it will never use', () => {

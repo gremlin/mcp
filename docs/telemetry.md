@@ -52,16 +52,15 @@ resource attributes.
 
 | Metric | Type | Unit | Attributes | Description |
 | --- | --- | --- | --- | --- |
-| `mcp.server.operation.duration` | Histogram | `s` | `mcp.method.name`, `mcp.protocol.version`, `gen_ai.tool.name`, `gen_ai.operation.name`, `error.type`, `rpc.response.status_code`, `network.transport`, `network.protocol.name` | Time from receiving a request to sending its response |
-| `mcp.server.session.duration` | Histogram | `s` | `gremlin.mcp.session.end_reason`, `network.transport`, `network.protocol.name` | How long a session lasted. Hosted only |
-| `gremlin.mcp.sessions.active` | UpDownCounter | `{session}` | | Open sessions. Hosted only |
-| `gremlin.mcp.requests.rejected` | Counter | `{request}` | `gremlin.mcp.rejection.reason`, `gremlin.mcp.source.trusted` | Requests refused before reaching a session. Hosted only |
+| `mcp.server.operation.duration` | Histogram | `s` | `mcp.method.name`, `mcp.protocol.version`, `gen_ai.tool.name`, `gen_ai.operation.name`, `error.type`, `rpc.response.status_code`, `network.transport`, `network.protocol.name`, `user_agent.name` | Time from receiving a request to sending its response |
+| `gremlin.mcp.requests.rejected` | Counter | `{request}` | `gremlin.mcp.rejection.reason`, `gremlin.mcp.source.trusted` | Requests refused before reaching an MCP server. Hosted only |
 
 - **`network.transport`:** `pipe` for stdio; `tcp` for hosted, with `network.protocol.name=http`.
-- **`error.type`:** `tool_error` when a tool returns `isError` or the call names an unknown tool, with no `rpc.response.status_code` either way. Any other JSON-RPC error records its code in both `error.type` and `rpc.response.status_code`. A request that gets no response is `cancelled` (by the client), `session_closed` (its session ended first) or `transport_error` (the response could not be sent).
-- **`gremlin.mcp.session.end_reason`:** `closed`, `reaped` (idle) or `shutdown`.
-- **`gremlin.mcp.rejection.reason`:** `no_token`, `invalid_token`, `subject_mismatch`, `forbidden`, `origin_rejected`, `session_not_found`, `throttled_validation`, `throttled_session`, `at_capacity` or `auth_unavailable`. `no_token` is the normal first step of OAuth discovery.
-- Unknown tool and method names are recorded as `_OTHER`.
+- **`error.type`:** `tool_error` when a tool returns `isError` or the server answers a call to an unknown tool with `-32602`, with no `rpc.response.status_code` either way. Any other JSON-RPC error records its code in both `error.type` and `rpc.response.status_code`. A request that gets no response is `cancelled` (by the client), `session_closed` (the stdio connection closed first) or `transport_error` (the client went away, or the response could not be sent).
+- **`gremlin.mcp.rejection.reason`:** `no_token`, `invalid_token`, `forbidden`, `origin_rejected`, `throttled_validation` or `auth_unavailable`. `no_token` is the normal first step of OAuth discovery. A user whose re-check failed during an authorization-server outage counts as a new credential again, so `throttled_validation` can rise with `auth_unavailable` rather than from a flood of new tokens.
+- **`mcp.protocol.version`:** the revision each request names in its `_meta` envelope, `2026-07-28`; a value the SDK does not know is `_OTHER`, since the client chose it.
+- **`user_agent.name`:** the `name` from the client's `clientInfo` in each request's `_meta`, cut to 64 characters. Self-reported, so not allowlisted.
+- Unknown tool and method names are recorded as `_OTHER`. The method list is SDK v1's, so the 2026-07-28 methods `server/discover` and `subscriptions/listen` are `_OTHER` too.
 
 ### Gremlin API
 
@@ -112,7 +111,7 @@ The hosted server writes one `INFO` record per HTTP request, when its response c
 on and does not depend on `GREMLIN_MCP_ENABLE_TELEMETRY`. `/healthz` is not logged.
 
 ```json
-{"@timestamp":"2026-12-08T23:34:47.325Z","@version":"1","level":"INFO","logger":"gremlin-mcp.access","message":"POST /mcp 200","request":{"method":"POST","path":"/mcp","status_code":200,"latency":19,"start_time":"2026-12-08T23:34:47.306Z","source":"MCP_SERVER","source_version":"3.0.0","request_headers":{"user-agent":["Claude-User"],"x-forwarded-for":["198.51.100.23"]},"auth_type":"OAUTH_TOKEN","company_id":"c0ffee12","user_id":"u-4417","mcp_session_id":"19ee4fe4-817a-40a3-8ff2-00c2f67f2ce7","remote_address":"198.51.100.23"}}
+{"@timestamp":"2026-12-08T23:34:47.325Z","@version":"1","level":"INFO","logger":"gremlin-mcp.access","message":"POST /mcp 200","request":{"method":"POST","path":"/mcp","status_code":200,"latency":19,"start_time":"2026-12-08T23:34:47.306Z","source":"MCP_SERVER","source_version":"3.0.0","request_headers":{"user-agent":["Claude-User"],"x-forwarded-for":["198.51.100.23"]},"auth_type":"OAUTH_TOKEN","company_id":"c0ffee12","user_id":"u-4417","remote_address":"198.51.100.23"}}
 ```
 
 `request` uses the Gremlin API access log's key names wherever the meaning matches.
@@ -125,10 +124,9 @@ on and does not depend on `GREMLIN_MCP_ENABLE_TELEMETRY`. `/healthz` is not logg
 | `source`, `source_version` | Always `MCP_SERVER`, and the server's version |
 | `request_headers` | `user-agent`, `mcp-protocol-version`, `origin` and `x-forwarded-for`, each as an array. No other header is logged |
 | `auth_type` | `OAUTH_TOKEN` when the request presented an access token |
-| `company_id`, `user_id` | Who the credential belongs to, once validated |
-| `credential_fingerprint` | Instead of the two above, when the API could not say who the credential belongs to |
+| `company_id`, `user_id` | Who the credential belongs to, once validated. Looked up once per credential per minute, with the validation |
+| `credential_fingerprint` | Instead of the two above, when the request presented a token but the API did not say who it belongs to (including tokens that were refused) |
 | `access_denied_reason` | Why the request was refused, from the `gremlin.mcp.rejection.reason` values above |
-| `mcp_session_id` | The MCP session id, presented or newly created |
 | `remote_address` | The caller's address, as used for rate limiting: the rightmost globally-routable `X-Forwarded-For` hop, else the socket address, else `unattributed` |
 | `aborted` | `true` when the response closed before it was fully sent, e.g. the client hung up |
 

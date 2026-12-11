@@ -1,5 +1,8 @@
+import { createHash } from 'node:crypto';
+
 import z from 'zod';
-import { McpServer } from '@modelcontextprotocol/server';
+import { CLIENT_CAPABILITIES_META_KEY, inputRequired, inputResponse } from '@modelcontextprotocol/server';
+import type { InputRequiredResult } from '@modelcontextprotocol/server';
 import {
   assertRequiredParams,
   GremlinApi,
@@ -147,6 +150,61 @@ const CONFIRM_EXECUTION_FIELD = z
 
 type Assessment = Impact | { kind: 'specUnavailable' };
 
+/**
+ * The part of a tool call's context that confirmation reads. Absent when a test calls a handler
+ * directly.
+ *
+ * <p>Protocol revision 2026-07-28 has no server-to-client requests: the server returns its question
+ * as an `input_required` result, and the client retries the call with the answer in
+ * `inputResponses` and the question's `requestState` echoed back.
+ */
+export interface CallContext {
+  mcpReq?: {
+    envelope?: Record<string, unknown>;
+    inputResponses?: Record<string, unknown>;
+    requestState?: () => unknown;
+  };
+}
+
+const CONFIRMATION_KEY = 'confirm';
+
+function confirmationRequest(reason: string, endpoint: string) {
+  return {
+    message: `${reason} Do you want to proceed?\n\nEndpoint: ${endpoint}`,
+    requestedSchema: {
+      type: 'object' as const,
+      properties: {
+        confirmed: {
+          type: 'boolean' as const,
+          title: 'Proceed with execution',
+          description: 'Set to true to confirm you want to run this endpoint.',
+          default: false,
+        },
+      },
+      required: ['confirmed'],
+    },
+  };
+}
+
+/**
+ * Whether the client can answer a form question, by the SDK's rule: `elicitation.form`, or a bare
+ * `elicitation: {}`, which predates modes. A client that names only `url` cannot.
+ */
+function asksForms(capabilities: unknown): boolean {
+  const elicitation = (capabilities as { elicitation?: { form?: unknown; url?: unknown } } | undefined)?.elicitation;
+  if (typeof elicitation !== 'object' || elicitation === null) return false;
+  return elicitation.form !== undefined || elicitation.url === undefined;
+}
+
+function cancelled(action: string): GremlinApiError {
+  // A deliberate decline, not a bad argument: retrying with different arguments won't change the
+  // human's decision.
+  return new GremlinApiError(
+    `Execution cancelled (action: ${action}). The request was not sent to Gremlin.`,
+    { isInputError: false },
+  );
+}
+
 /** Why the call needs the user's confirmation, or undefined when it needs none. */
 function getConfirmationReason(assessment: Assessment): string | undefined {
   switch (assessment.kind) {
@@ -187,11 +245,11 @@ function getConfirmationReason(assessment: Assessment): string | undefined {
  */
 function callGremlinApi(
   api: GremlinApi,
-  mcpServer: McpServer,
   method: AnyMethod,
   args: ApiCallArgs,
+  ctx: CallContext | undefined,
 ) {
-  return (async () => {
+  return (async (): Promise<unknown | InputRequiredResult> => {
     const { path: rawPath, pathParams, queryParams, body, confirmExecution } = args;
 
     // GremlinApi's base URL already ends in the version prefix and buildUrl adds the slash.
@@ -236,42 +294,40 @@ function callGremlinApi(
     }
 
     const reason = getConfirmationReason(assessment);
-    if (reason && !confirmExecution) {
-      let result;
-      try {
-        result = await mcpServer.server.elicitInput({
-          message: `${reason} Do you want to proceed?\n\nEndpoint: ${endpoint}`,
-          requestedSchema: {
-            type: 'object',
-            properties: {
-              confirmed: {
-                type: 'boolean',
-                title: 'Proceed with execution',
-                description: 'Set to true to confirm you want to run this endpoint.',
-                default: false,
-              },
-            },
-            required: ['confirmed'],
+    if (!confirmExecution) {
+      // Names exactly what is being confirmed, so an answer only counts for the request it was given
+      // for: not one sent unasked, and not a retry whose endpoint, query or body has changed.
+      // Unsigned, since a client could as well answer yes itself; what it guards is the binding.
+      const confirming = createHash('sha256')
+        .update(JSON.stringify([endpoint, request.query, queryParams ?? null, body ?? null]))
+        .digest('hex');
+      const answer =
+        ctx?.mcpReq?.requestState?.() === confirming
+          ? inputResponse(ctx.mcpReq.inputResponses, CONFIRMATION_KEY)
+          : ({ kind: 'missing' } as const);
+      if (answer.kind !== 'missing') {
+        // Checked whatever this call's impact check says: the spec may have loaded since the
+        // question was asked, and a decline must still hold. The SDK does not check the answer
+        // against the question's schema, so only a literal true is a yes.
+        if (answer.kind !== 'elicit' || answer.action !== 'accept' || answer.content?.['confirmed'] !== true) {
+          throw cancelled(answer.kind === 'elicit' ? answer.action : answer.kind);
+        }
+      } else if (reason) {
+        if (!asksForms(ctx?.mcpReq?.envelope?.[CLIENT_CAPABILITIES_META_KEY])) {
+          // Fixable by the caller: pass confirmExecution: true instead of relying on elicitation.
+          throw new GremlinApiError(
+            `Cannot confirm execution of ${endpoint}: the MCP client does not support ` +
+              `interactive prompts (elicitation). ${reason} ` +
+              `Pass confirmExecution: true to bypass the prompt and proceed directly.`,
+            { isInputError: true },
+          );
+        }
+        return inputRequired({
+          inputRequests: {
+            [CONFIRMATION_KEY]: inputRequired.elicit(confirmationRequest(reason, endpoint)),
           },
+          requestState: confirming,
         });
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        // Fixable by the caller: pass confirmExecution: true instead of relying on elicitation.
-        throw new GremlinApiError(
-          `Cannot confirm execution of ${endpoint}: the MCP client does not support ` +
-            `interactive prompts (elicitation). ${reason} ` +
-            `Pass confirmExecution: true to bypass the prompt and proceed directly. (${msg})`,
-          { isInputError: true },
-        );
-      }
-
-      if (result.action !== 'accept' || !result.content?.['confirmed']) {
-        // A deliberate decline, not a bad argument — retrying with different
-        // arguments won't change the human's decision.
-        throw new GremlinApiError(
-          `Execution cancelled (action: ${result.action}). The request was not sent to Gremlin.`,
-          { isInputError: false },
-        );
       }
     }
 
@@ -290,7 +346,7 @@ function callGremlinApi(
  * without confirming every call. It earns that by being unable to express a state change at all:
  * the method is fixed here rather than passed in.
  */
-export function createReadGremlinApiTool(api: GremlinApi, mcpServer: McpServer) {
+export function createReadGremlinApiTool(api: GremlinApi) {
   return {
     name: 'read_gremlin_api',
     title: 'Read Gremlin API',
@@ -310,7 +366,7 @@ export function createReadGremlinApiTool(api: GremlinApi, mcpServer: McpServer) 
       idempotentHint: true,
       openWorldHint: true,
     },
-    handler: (args: ApiCallArgs) => callGremlinApi(api, mcpServer, 'GET', args),
+    handler: (args: ApiCallArgs, ctx?: CallContext) => callGremlinApi(api, 'GET', args, ctx),
   };
 }
 
@@ -325,7 +381,7 @@ export function createReadGremlinApiTool(api: GremlinApi, mcpServer: McpServer) 
  * <p>The impact elicitation still runs underneath and is the finer control. It is not a
  * substitute for this annotation, because the spec fetch behind it is best-effort.
  */
-export function createCreateGremlinApiTool(api: GremlinApi, mcpServer: McpServer) {
+export function createCreateGremlinApiTool(api: GremlinApi) {
   return {
     name: 'create_gremlin_api',
     title: 'Create Gremlin Resource or Run Experiment',
@@ -347,7 +403,7 @@ export function createCreateGremlinApiTool(api: GremlinApi, mcpServer: McpServer
       idempotentHint: false,
       openWorldHint: true,
     },
-    handler: (args: ApiCallArgs) => callGremlinApi(api, mcpServer, 'POST', args),
+    handler: (args: ApiCallArgs, ctx?: CallContext) => callGremlinApi(api, 'POST', args, ctx),
   };
 }
 
@@ -359,7 +415,7 @@ export function createCreateGremlinApiTool(api: GremlinApi, mcpServer: McpServer
  * between them is a property of the endpoint, not a different intent on the caller's part -- and
  * both are equally consequential, so the annotation is the same either way.
  */
-export function createUpdateGremlinApiTool(api: GremlinApi, mcpServer: McpServer) {
+export function createUpdateGremlinApiTool(api: GremlinApi) {
   return {
     name: 'update_gremlin_api',
     title: 'Update Gremlin Resource',
@@ -384,13 +440,13 @@ export function createUpdateGremlinApiTool(api: GremlinApi, mcpServer: McpServer
       idempotentHint: false,
       openWorldHint: true,
     },
-    handler: (args: ApiCallArgs & { method: 'PUT' | 'PATCH' }) =>
-      callGremlinApi(api, mcpServer, args.method, args),
+    handler: (args: ApiCallArgs & { method: 'PUT' | 'PATCH' }, ctx?: CallContext) =>
+      callGremlinApi(api, args.method, args, ctx),
   };
 }
 
 /** DELETE. Separated by action type, as the directory review criteria ask for. */
-export function createDeleteGremlinApiTool(api: GremlinApi, mcpServer: McpServer) {
+export function createDeleteGremlinApiTool(api: GremlinApi) {
   return {
     name: 'delete_gremlin_api',
     title: 'Delete Gremlin Resource',
@@ -409,6 +465,6 @@ export function createDeleteGremlinApiTool(api: GremlinApi, mcpServer: McpServer
       idempotentHint: true,
       openWorldHint: true,
     },
-    handler: (args: ApiCallArgs) => callGremlinApi(api, mcpServer, 'DELETE', args),
+    handler: (args: ApiCallArgs, ctx?: CallContext) => callGremlinApi(api, 'DELETE', args, ctx),
   };
 }

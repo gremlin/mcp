@@ -50,7 +50,8 @@ describe.skipIf(SKIP)('MCP server integration', () => {
       },
     });
 
-    client = new Client({ name: 'integration-test', version: '1.0.0' });
+    // The server serves protocol revision 2026-07-28 only.
+    client = new Client({ name: 'integration-test', version: '1.0.0' }, { versionNegotiation: { mode: { pin: '2026-07-28' } } });
     await client.connect(transport);
   }, 15000);
 

@@ -1,24 +1,48 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`MCP HTTP app > HTTP framing on a session > answers DELETE of the session the same way 1`] = `
+exports[`MCP HTTP app > HTTP framing > answers a 2025-era initialize 1`] = `
 {
-  "body": "",
-  "headers": {},
-  "status": 200,
-}
-`;
-
-exports[`MCP HTTP app > HTTP framing on a session > answers a POST that accepts only JSON the same way 1`] = `
-{
-  "body": "{"jsonrpc":"2.0","error":{"code":-32000,"message":"Not Acceptable: Client must accept both application/json and text/event-stream"},"id":null}",
+  "body": "{"jsonrpc":"2.0","error":{"code":-32022,"message":"Unsupported protocol version: 2025-06-18","data":{"supported":["2026-07-28"],"requested":"2025-06-18"}},"id":1}",
   "headers": {
     "content-type": "application/json",
   },
-  "status": 406,
+  "status": 400,
 }
 `;
 
-exports[`MCP HTTP app > HTTP framing on a session > answers a POST with a non-JSON content type the same way 1`] = `
+exports[`MCP HTTP app > HTTP framing > answers a 2026 header on a request with no envelope 1`] = `
+{
+  "body": "{"jsonrpc":"2.0","error":{"code":-32602,"message":"Invalid params: the MCP-Protocol-Version header names protocol revision 2026-07-28, but the request is missing the required per-request envelope key(s): _meta","data":{"envelope":{"missing":["_meta"]}}},"id":4}",
+  "headers": {
+    "content-type": "application/json",
+  },
+  "status": 400,
+}
+`;
+
+exports[`MCP HTTP app > HTTP framing > answers a DELETE 1`] = `
+{
+  "body": "{"jsonrpc":"2.0","error":{"code":-32000,"message":"Method not allowed."},"id":null}",
+  "headers": {
+    "allow": "POST",
+    "content-type": "application/json",
+  },
+  "status": 405,
+}
+`;
+
+exports[`MCP HTTP app > HTTP framing > answers a GET 1`] = `
+{
+  "body": "{"jsonrpc":"2.0","error":{"code":-32000,"message":"Method not allowed."},"id":null}",
+  "headers": {
+    "allow": "POST",
+    "content-type": "application/json",
+  },
+  "status": 405,
+}
+`;
+
+exports[`MCP HTTP app > HTTP framing > answers a non-JSON content type 1`] = `
 {
   "body": "{"jsonrpc":"2.0","error":{"code":-32000,"message":"Unsupported Media Type: Content-Type must be application/json"},"id":null}",
   "headers": {
@@ -28,83 +52,29 @@ exports[`MCP HTTP app > HTTP framing on a session > answers a POST with a non-JS
 }
 `;
 
-exports[`MCP HTTP app > HTTP framing on a session > answers a batch of two requests the same way 1`] = `
+exports[`MCP HTTP app > HTTP framing > answers a tool call 1`] = `
 {
-  "body": "event: message
-data: {"result":{"tools":[{"name":"whoami","title":"whoami","description":"Reports the resolved credential","inputSchema":{"type":"object","$schema":"https://json-schema.org/draft/2020-12/schema","properties":{}}}]},"jsonrpc":"2.0","id":3}
-
-event: message
-data: {"result":{},"jsonrpc":"2.0","id":4}
-
-",
+  "body": "{"result":{"content":[{"type":"text","text":"Bearer exchanged-for-subject-for-gremlin_oat_user_a"}],"resultType":"complete","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"probe","version":"1"}}},"jsonrpc":"2.0","id":2}",
   "headers": {
-    "cache-control": "no-cache, no-transform",
-    "content-type": "text/event-stream",
-    "mcp-session-id": "<session id>",
+    "content-type": "application/json",
   },
   "status": 200,
 }
 `;
 
-exports[`MCP HTTP app > HTTP framing on a session > answers a request after DELETE the same way 1`] = `
+exports[`MCP HTTP app > HTTP framing > answers an unknown tool 1`] = `
 {
-  "body": "{"jsonrpc":"2.0","error":{"code":-32001,"message":"Session not found"},"id":null}",
+  "body": "{"jsonrpc":"2.0","id":3,"error":{"code":-32602,"message":"Tool no_such_tool not found"}}",
   "headers": {
     "content-type": "application/json",
-  },
-  "status": 404,
-}
-`;
-
-exports[`MCP HTTP app > HTTP framing on a session > answers a request with no session id the same way 1`] = `
-{
-  "body": "{"jsonrpc":"2.0","error":{"code":-32000,"message":"Bad Request: Server not initialized"},"id":null}",
-  "headers": {
-    "content-type": "application/json",
-  },
-  "status": 400,
-}
-`;
-
-exports[`MCP HTTP app > HTTP framing on a session > answers a second initialize on the session the same way 1`] = `
-{
-  "body": "{"jsonrpc":"2.0","error":{"code":-32600,"message":"Invalid Request: Server already initialized"},"id":null}",
-  "headers": {
-    "content-type": "application/json",
-  },
-  "status": 400,
-}
-`;
-
-exports[`MCP HTTP app > HTTP framing on a session > answers a tool call the same way 1`] = `
-{
-  "body": "event: message
-data: {"result":{"content":[{"type":"text","text":"Bearer exchanged-for-subject-for-gremlin_oat_user_a"}]},"jsonrpc":"2.0","id":2}
-
-",
-  "headers": {
-    "cache-control": "no-cache, no-transform",
-    "content-type": "text/event-stream",
-    "mcp-session-id": "<session id>",
   },
   "status": 200,
 }
 `;
 
-exports[`MCP HTTP app > HTTP framing on a session > answers an unsupported method the same way 1`] = `
+exports[`MCP HTTP app > HTTP framing > answers malformed JSON 1`] = `
 {
-  "body": "{"jsonrpc":"2.0","error":{"code":-32000,"message":"Method not allowed."},"id":null}",
-  "headers": {
-    "allow": "GET, POST, DELETE",
-    "content-type": "application/json",
-  },
-  "status": 405,
-}
-`;
-
-exports[`MCP HTTP app > HTTP framing on a session > answers an unsupported protocol version header the same way 1`] = `
-{
-  "body": "{"jsonrpc":"2.0","error":{"code":-32000,"message":"Bad Request: Unsupported protocol version: 1999-01-01 (supported versions: 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05, 2024-10-07)"},"id":null}",
+  "body": "{"jsonrpc":"2.0","error":{"code":-32700,"message":"Parse error: the request body is not valid JSON"},"id":null}",
   "headers": {
     "content-type": "application/json",
   },
@@ -112,45 +82,21 @@ exports[`MCP HTTP app > HTTP framing on a session > answers an unsupported proto
 }
 `;
 
-exports[`MCP HTTP app > HTTP framing on a session > answers initialize the same way 1`] = `
+exports[`MCP HTTP app > HTTP framing > answers server/discover 1`] = `
 {
-  "body": "event: message
-data: {"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"probe","version":"1"}},"jsonrpc":"2.0","id":1}
-
-",
+  "body": "{"result":{"supportedVersions":["2026-07-28"],"capabilities":{"tools":{"listChanged":true}},"resultType":"complete","ttlMs":0,"cacheScope":"private","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"probe","version":"1"}}},"jsonrpc":"2.0","id":1}",
   "headers": {
-    "cache-control": "no-cache, no-transform",
-    "content-type": "text/event-stream",
-    "mcp-session-id": "<session id>",
+    "content-type": "application/json",
   },
   "status": 200,
 }
 `;
 
-exports[`MCP HTTP app > HTTP framing on a session > answers malformed JSON the same way 1`] = `
+exports[`MCP HTTP app > HTTP framing > answers tools/list 1`] = `
 {
-  "body": "{"jsonrpc":"2.0","error":{"code":-32700,"message":"Parse error: Invalid JSON"},"id":null}",
+  "body": "{"result":{"tools":[{"name":"whoami","title":"whoami","description":"Reports the resolved credential","inputSchema":{"type":"object","$schema":"https://json-schema.org/draft/2020-12/schema","properties":{}}}],"resultType":"complete","ttlMs":0,"cacheScope":"private","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"probe","version":"1"}}},"jsonrpc":"2.0","id":1}",
   "headers": {
     "content-type": "application/json",
-  },
-  "status": 400,
-}
-`;
-
-exports[`MCP HTTP app > HTTP framing on a session > answers the initialized notification the same way 1`] = `
-{
-  "body": "",
-  "headers": {},
-  "status": 202,
-}
-`;
-
-exports[`MCP HTTP app > HTTP framing on a session > opens the standalone event stream the same way 1`] = `
-{
-  "headers": {
-    "cache-control": "no-cache, no-transform",
-    "content-type": "text/event-stream",
-    "mcp-session-id": "<session id>",
   },
   "status": 200,
 }

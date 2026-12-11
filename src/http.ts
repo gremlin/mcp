@@ -33,7 +33,7 @@ const exchanger = new TokenExchanger({
 
 const app = createMcpHttpApp({
   config: config.app,
-  validateCredential: exchangeForApiCredential(exchanger, config.serviceUrl),
+  validateCredential: exchangeForApiCredential(exchanger, config.app.serviceUrl),
   reapCredentialCaches: () => exchanger.reapExpired(),
 });
 const httpServer = createServer((req, res) => app.handle(req, res));
@@ -42,7 +42,7 @@ if (config.keepAliveTimeoutSeconds) {
   httpServer.keepAliveTimeout = config.keepAliveTimeoutSeconds * 1000;
 }
 
-const reaper = setInterval(() => app.reapIdleSessions(), 60_000);
+const reaper = setInterval(() => app.reapCaches(), 60_000);
 reaper.unref();
 
 httpServer.listen(config.port, () => {
@@ -51,9 +51,8 @@ httpServer.listen(config.port, () => {
 
 async function shutdown(): Promise<void> {
   clearInterval(reaper);
-  // Stop accepting first, so no session can open after closeAll has run.
   const closed = new Promise<void>((resolve) => httpServer.close(() => resolve()));
-  await app.closeAll();
+  await app.close();
   await Promise.all([closed, stopTelemetry()]);
   process.exit(0);
 }
