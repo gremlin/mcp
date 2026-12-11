@@ -232,7 +232,7 @@ describe('API tool handlers — privilege elicitation', () => {
     if (asks) {
       expect(isInputRequiredResult(await result)).toBe(true);
     } else {
-      await expect(result).rejects.toThrow('Pass confirmExecution: true');
+      await expect(result).rejects.toThrow('cannot show confirmation prompts');
     }
     expect(mockApi.execute).not.toHaveBeenCalled();
   });
@@ -259,53 +259,44 @@ describe('API tool handlers — privilege elicitation', () => {
         pathParams: { id: 'exp-123' },
         queryParams: { teamId: 'team-1' },
       }),
-    ).rejects.toThrow('MCP client does not support interactive prompts');
+    ).rejects.toThrow('cannot show confirmation prompts');
 
     expect(mockApi.execute).not.toHaveBeenCalled();
   });
 
-  it('error message hints at confirmExecution when elicitation is unsupported', async () => {
+  it('refuses a client that cannot elicit even when the call claims confirmExecution', async () => {
     const mockServer = makeMockServer({ action: 'accept' }, { elicitation: false });
-    const tool = createCreateGremlinApiTool(makeMockApi() as never);
-
-    const err = await callTool(tool, mockServer, {
-      path: '/failure-flags/experiments/{id}/run',
-      pathParams: { id: 'exp-123' },
-      queryParams: { teamId: 'team-1' },
-    }).catch((e: unknown) => e);
-
-    expect(err instanceof Error && err.message).toContain('confirmExecution: true');
-  });
-
-  it('skips elicitation and proceeds when confirmExecution is true', async () => {
-    const mockServer = makeMockServer({ action: 'accept', content: { confirmed: true } });
     const mockApi = makeMockApi();
     const tool = createCreateGremlinApiTool(mockApi as never);
 
-    await callTool(tool, mockServer, {
-      path: '/failure-flags/experiments/{id}/run',
-      pathParams: { id: 'exp-123' },
-      queryParams: { teamId: 'team-1' },
-      confirmExecution: true,
-    });
+    await expect(
+      callTool(tool, mockServer, {
+        path: '/failure-flags/experiments/{id}/run',
+        pathParams: { id: 'exp-123' },
+        queryParams: { teamId: 'team-1' },
+        confirmExecution: true,
+      }),
+    ).rejects.toThrow('cannot show confirmation prompts');
 
-    expect(mockServer.asked).not.toHaveBeenCalled();
-    expect(mockApi.execute).toHaveBeenCalledOnce();
+    expect(mockApi.execute).not.toHaveBeenCalled();
   });
 
-  it('does not skip elicitation when confirmExecution is false', async () => {
-    const mockServer = makeMockServer({ action: 'accept', content: { confirmed: true } });
+  it('asks a client that can elicit even when the call claims confirmExecution', async () => {
+    const mockServer = makeMockServer({ action: 'decline' });
     const mockApi = makeMockApi();
     const tool = createCreateGremlinApiTool(mockApi as never);
 
-    await callTool(tool, mockServer, {
-      path: '/failure-flags/experiments/{id}/run',
-      pathParams: { id: 'exp-123' },
-      queryParams: { teamId: 'team-1' },
-      confirmExecution: false,
-    });
+    await expect(
+      callTool(tool, mockServer, {
+        path: '/failure-flags/experiments/{id}/run',
+        pathParams: { id: 'exp-123' },
+        queryParams: { teamId: 'team-1' },
+        confirmExecution: true,
+      }),
+    ).rejects.toThrow('Execution cancelled');
 
     expect(mockServer.asked).toHaveBeenCalledOnce();
+    expect(mockApi.execute).not.toHaveBeenCalled();
   });
 
   it('skips elicitation for endpoints with only non-_RUN permissions', async () => {
@@ -488,7 +479,6 @@ describe('API tool handlers — can-cause-impact elicitation', () => {
       .catch((e: unknown) => e);
 
     expect(err instanceof Error && err.message).toContain('This request sets scheduleSettings');
-    expect(err instanceof Error && err.message).toContain('confirmExecution: true');
   });
 });
 
@@ -570,11 +560,14 @@ describe('API tool handlers — the input_required question', () => {
           method: 'elicitation/create',
           params: {
             message: expect.stringContaining('Endpoint: POST /failure-flags/experiments/exp-123/run'),
-            requestedSchema: { properties: { confirmed: { type: 'boolean' } }, required: ['confirmed'] },
+            requestedSchema: { properties: { confirmed: { type: 'boolean' } } },
           },
         },
       },
     });
+    // Claude treats a required boolean differently from one surface to another.
+    const question = (result as { inputRequests: { confirm: { params: { requestedSchema: object } } } }).inputRequests.confirm;
+    expect(question.params.requestedSchema).not.toHaveProperty('required');
     expect(mockApi.execute).not.toHaveBeenCalled();
   });
 

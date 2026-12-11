@@ -347,6 +347,59 @@ describe('GremlinApi reliability-test run endpoints use /delegate', () => {
   });
 });
 
+describe('GremlinApi puts each caller-supplied ID in one path segment', () => {
+  let api: GremlinApi;
+
+  beforeEach(() => {
+    api = new GremlinApi(TEST_CREDENTIAL, DEFAULT_SERVICE_URL);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(mockResponse(200, '[{"items":[]}]')));
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const CALLS: Array<[string, (api: GremlinApi, id: string) => Promise<unknown>, string]> = [
+    ['getReliabilityReport', (a, id) => a.getReliabilityReport(id, 'team'), '/policies/{}/reliability-report'],
+    ['getServiceDependencies', (a, id) => a.getServiceDependencies(id, 'team'), '/services/{}/dependencies'],
+    ['getServiceStatusChecks', (a, id) => a.getServiceStatusChecks(id, 'team'), '/services/{}/status-checks'],
+    ['getServiceRisks', (a, id) => a.getServiceRisks(id, 'team'), '/services/{}/risk-summary'],
+    ['getService', (a, id) => a.getService(id, 'team'), '/services/{}'],
+    ['getReliabilityExperiment', (a, id) => a.getReliabilityExperiment('svc', 'team', undefined, id), '/reliability-tests/{}/runs/delegate'],
+    ['runReliabilityTest', (a, id) => a.runReliabilityTest(id, 'team', { serviceId: 'svc' }), '/reliability-tests/{}/runs/delegate'],
+    ['getTeam', (a, id) => a.getTeam(id), '/teams/{}'],
+    ['getContainer', (a, id) => a.getContainer(id, 'team'), '/containers/{}'],
+  ];
+
+  it.each(CALLS)('%s keeps /, ? and # inside the segment', async (_name, call, route) => {
+    await call(api, 'a/b?c#d').catch(() => undefined);
+
+    const [url] = (fetch as ReturnType<typeof vi.fn>).mock.calls[0];
+    const requested = new URL(String(url));
+    expect(requested.pathname).toBe(`/v1${route.replace('{}', 'a%2Fb%3Fc%23d')}`);
+  });
+
+  it.each(CALLS)('%s refuses an ID with an unpaired surrogate as an input error naming it', async (_name, call) => {
+    const error = await call(api, 'svc-\ud800').catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(GremlinApiError);
+    expect((error as GremlinApiError).isInputError).toBe(true);
+    expect((error as GremlinApiError).message).toMatch(/^\w+ cannot be encoded as a URL path segment/);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each(CALLS.flatMap(([name, call]) => ['.', '..'].map(id => [name, id, call] as const)))(
+    '%s refuses an ID of %j without sending anything',
+    async (_name, id, call) => {
+      const error = await call(api, id).catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(GremlinApiError);
+      expect((error as GremlinApiError).isInputError).toBe(true);
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
+});
+
 // These exercise the structural marker directly (not just message text), since
 // that's what any future programmatic consumer — e.g. structuredContent, or a
 // central catch block — would actually read. Every GremlinApi failure mode

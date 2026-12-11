@@ -1,5 +1,6 @@
 import z from "zod";
-import { assertRequiredParams, GremlinApi, GremlinApiError, ReliabilityTestRun, wrapGremlinError } from "../client/gremlin";
+import { assertRequiredParams, GremlinApi, GremlinApiError, pathSegment, ReliabilityTestRun, wrapGremlinError } from "../client/gremlin";
+import { confirmBeforeRunning, type CallContext } from "./confirmation";
 
 /**
  * Strip the bulky ScenarioRunResponse down to the fields Claude actually
@@ -135,6 +136,7 @@ export function createRunReliabilityTestTool(api: GremlinApi) {
             "Use get_reliability_report to discover valid reliabilityTestId, dependencyId, and failureFlagName values for a service.",
             "You can also extract these parameters from a previous reliability test run (via get_reliability_experiments) to rerun a test.",
             "Requires the SERVICES_RUN privilege.",
+            "Every run starts a live chaos experiment, so the user is asked to confirm it first.",
             "This call may fail with HTTP 400 if a test is already running or scheduled for the service.",
             "When this happens, use get_pending_test_runs to see what is queued and wait for it to finish before retrying.",
         ].join(" "),
@@ -152,12 +154,30 @@ export function createRunReliabilityTestTool(api: GremlinApi) {
             idempotentHint: false,
             openWorldHint: true,
         },
-        handler: async (args: { teamId: string, serviceId: string, reliabilityTestId: string, dependencyId?: string, failureFlagName?: string, includeScenarioRun?: boolean }) => {
+        handler: async (args: { teamId: string, serviceId: string, reliabilityTestId: string, dependencyId?: string, failureFlagName?: string, includeScenarioRun?: boolean }, ctx?: CallContext) => {
             const { teamId, serviceId, reliabilityTestId, dependencyId, failureFlagName, includeScenarioRun } = args;
             assertRequiredParams(
                 Boolean(teamId) && Boolean(serviceId) && Boolean(reliabilityTestId),
                 `got ${JSON.stringify(args)} but expected { teamId: string, serviceId: string, reliabilityTestId: string }`,
             );
+            // The client refuses it too; checked here so the user is never asked about a run that
+            // cannot be sent.
+            pathSegment('reliabilityTestId', reliabilityTestId);
+
+            const question = confirmBeforeRunning(ctx, {
+                reason: "This starts a reliability test, which runs a live chaos experiment against the service.",
+                subject: `reliability test ${reliabilityTestId}`,
+                details: [
+                    `Reliability test: ${reliabilityTestId}`,
+                    `Service: ${serviceId}`,
+                    `Team: ${teamId}`,
+                    ...(dependencyId ? [`Dependency: ${dependencyId}`] : []),
+                    ...(failureFlagName ? [`Failure flag: ${failureFlagName}`] : []),
+                ],
+                // includeScenarioRun only shapes the result, so a retry may change it.
+                binding: ["run_reliability_test", teamId, serviceId, reliabilityTestId, dependencyId ?? null, failureFlagName ?? null],
+            });
+            if (question) return question;
 
             try {
                 const result = await api.runReliabilityTest(reliabilityTestId, teamId, {

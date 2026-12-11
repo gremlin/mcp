@@ -1,17 +1,17 @@
-import { createHash } from 'node:crypto';
-
 import z from 'zod';
-import { CLIENT_CAPABILITIES_META_KEY, inputRequired, inputResponse } from '@modelcontextprotocol/server';
 import type { InputRequiredResult } from '@modelcontextprotocol/server';
 import {
   assertRequiredParams,
   GremlinApi,
-  GremlinApiError,
+  pathSegment,
   resolveRequestPath,
   wrapGremlinError,
 } from '../client/gremlin';
 import { assessImpact, type Impact } from '../openapi/impact';
 import { getSpec, searchSpec } from '../openapi/spec-loader';
+import { confirmBeforeRunning, type CallContext } from './confirmation';
+
+export type { CallContext } from './confirmation';
 
 export function createSearchGremlinApiTool(api: GremlinApi) {
   return {
@@ -88,7 +88,6 @@ interface ApiCallArgs {
   pathParams?: Record<string, string>;
   queryParams?: Record<string, string>;
   body?: Record<string, unknown>;
-  confirmExecution?: boolean;
 }
 
 /**
@@ -126,83 +125,7 @@ const RESPONSE_CONTRACT = [
   'Only a 4xx/5xx response or a network-level failure calling the API is reported as a tool error, not in this envelope.',
 ].join(' ');
 
-/**
- * Escape hatch for clients that cannot show an elicitation prompt.
- *
- * <p>Worth being clear about what this is not: it is an ordinary tool parameter, so the calling
- * model sets it itself and nothing routes it past a person. It is not user consent and must not be
- * described or relied on as though it were.
- *
- * <p>What actually asks a human is the tool's own `destructiveHint`, which makes the MCP client
- * confirm the call before it is ever dispatched. The elicitation below is a second, more specific
- * prompt for endpoints that start experiments; this field skips that second prompt for clients
- * without elicitation support, on a call the client has already confirmed.
- */
-const CONFIRM_EXECUTION_FIELD = z
-  .boolean()
-  .optional()
-  .describe(
-    'Set to true only when your MCP client does not support interactive prompts (elicitation). ' +
-      'This skips the extra confirmation for endpoints that can trigger live experiments; it is ' +
-      'not a substitute for asking the user. Verify the endpoint and parameters first.',
-  );
-
 type Assessment = Impact | { kind: 'specUnavailable' };
-
-/**
- * The part of a tool call's context that confirmation reads. Absent when a test calls a handler
- * directly.
- *
- * <p>Protocol revision 2026-07-28 has no server-to-client requests: the server returns its question
- * as an `input_required` result, and the client retries the call with the answer in
- * `inputResponses` and the question's `requestState` echoed back.
- */
-export interface CallContext {
-  mcpReq?: {
-    envelope?: Record<string, unknown>;
-    inputResponses?: Record<string, unknown>;
-    requestState?: () => unknown;
-  };
-}
-
-const CONFIRMATION_KEY = 'confirm';
-
-function confirmationRequest(reason: string, endpoint: string) {
-  return {
-    message: `${reason} Do you want to proceed?\n\nEndpoint: ${endpoint}`,
-    requestedSchema: {
-      type: 'object' as const,
-      properties: {
-        confirmed: {
-          type: 'boolean' as const,
-          title: 'Proceed with execution',
-          description: 'Set to true to confirm you want to run this endpoint.',
-          default: false,
-        },
-      },
-      required: ['confirmed'],
-    },
-  };
-}
-
-/**
- * Whether the client can answer a form question, by the SDK's rule: `elicitation.form`, or a bare
- * `elicitation: {}`, which predates modes. A client that names only `url` cannot.
- */
-function asksForms(capabilities: unknown): boolean {
-  const elicitation = (capabilities as { elicitation?: { form?: unknown; url?: unknown } } | undefined)?.elicitation;
-  if (typeof elicitation !== 'object' || elicitation === null) return false;
-  return elicitation.form !== undefined || elicitation.url === undefined;
-}
-
-function cancelled(action: string): GremlinApiError {
-  // A deliberate decline, not a bad argument: retrying with different arguments won't change the
-  // human's decision.
-  return new GremlinApiError(
-    `Execution cancelled (action: ${action}). The request was not sent to Gremlin.`,
-    { isInputError: false },
-  );
-}
 
 /** Why the call needs the user's confirmation, or undefined when it needs none. */
 function getConfirmationReason(assessment: Assessment): string | undefined {
@@ -249,21 +172,16 @@ function callGremlinApi(
   ctx: CallContext | undefined,
 ) {
   return (async (): Promise<unknown | InputRequiredResult> => {
-    const { path: rawPath, pathParams, queryParams, body, confirmExecution } = args;
+    const { path: rawPath, pathParams, queryParams, body } = args;
 
     // GremlinApi's base URL already ends in the version prefix and buildUrl adds the slash.
     let resolvedPath = rawPath.startsWith('/') ? rawPath.slice(1) : rawPath;
 
     if (pathParams) {
       for (const [key, value] of Object.entries(pathParams)) {
-        // encodeURIComponent leaves dots alone, so these would become dot segments.
-        assertRequiredParams(
-          value !== '.' && value !== '..',
-          `Path parameter ${key} cannot be "${value}".`,
-        );
         resolvedPath = resolvedPath.replace(
           new RegExp(`\\{${key}\\}`, 'g'),
-          encodeURIComponent(value),
+          pathSegment(`Path parameter ${key}`, value),
         );
       }
     }
@@ -294,43 +212,13 @@ function callGremlinApi(
       );
     }
 
-    const reason = getConfirmationReason(assessment);
-    if (!confirmExecution) {
-      // Names exactly what is being confirmed, so an answer only counts for the request it was given
-      // for: not one sent unasked, and not a retry whose endpoint, query or body has changed.
-      // Unsigned, since a client could as well answer yes itself; what it guards is the binding.
-      const confirming = createHash('sha256')
-        .update(JSON.stringify([endpoint, request.query, queryParams ?? null, body ?? null]))
-        .digest('hex');
-      const answer =
-        ctx?.mcpReq?.requestState?.() === confirming
-          ? inputResponse(ctx.mcpReq.inputResponses, CONFIRMATION_KEY)
-          : ({ kind: 'missing' } as const);
-      if (answer.kind !== 'missing') {
-        // Checked whatever this call's impact check says: the spec may have loaded since the
-        // question was asked, and a decline must still hold. The SDK does not check the answer
-        // against the question's schema, so only a literal true is a yes.
-        if (answer.kind !== 'elicit' || answer.action !== 'accept' || answer.content?.['confirmed'] !== true) {
-          throw cancelled(answer.kind === 'elicit' ? answer.action : answer.kind);
-        }
-      } else if (reason) {
-        if (!asksForms(ctx?.mcpReq?.envelope?.[CLIENT_CAPABILITIES_META_KEY])) {
-          // Fixable by the caller: pass confirmExecution: true instead of relying on elicitation.
-          throw new GremlinApiError(
-            `Cannot confirm execution of ${endpoint}: the MCP client does not support ` +
-              `interactive prompts (elicitation). ${reason} ` +
-              `Pass confirmExecution: true to bypass the prompt and proceed directly.`,
-            { isInputError: true },
-          );
-        }
-        return inputRequired({
-          inputRequests: {
-            [CONFIRMATION_KEY]: inputRequired.elicit(confirmationRequest(reason, endpoint)),
-          },
-          requestState: confirming,
-        });
-      }
-    }
+    const question = confirmBeforeRunning(ctx, {
+      reason: getConfirmationReason(assessment),
+      subject: endpoint,
+      details: [`Endpoint: ${endpoint}`],
+      binding: [endpoint, request.query, queryParams ?? null, body ?? null],
+    });
+    if (question) return question;
 
     try {
       return await api.execute(method, `${request.path}${request.query}`, queryParams, body);
@@ -396,7 +284,6 @@ export function createCreateGremlinApiTool(api: GremlinApi) {
     schema: {
       ...SHARED_SCHEMA,
       body: z.record(z.string(), z.unknown()).optional().describe('Request body for the POST request.'),
-      confirmExecution: CONFIRM_EXECUTION_FIELD,
     },
     annotations: {
       readOnlyHint: false,
@@ -433,7 +320,6 @@ export function createUpdateGremlinApiTool(api: GremlinApi) {
         .enum(['PUT', 'PATCH'])
         .describe('PUT to replace the resource, PATCH to change part of it.'),
       body: z.record(z.string(), z.unknown()).optional().describe('Request body for the update.'),
-      confirmExecution: CONFIRM_EXECUTION_FIELD,
     },
     annotations: {
       readOnlyHint: false,
@@ -458,7 +344,6 @@ export function createDeleteGremlinApiTool(api: GremlinApi) {
     ].join(' '),
     schema: {
       ...SHARED_SCHEMA,
-      confirmExecution: CONFIRM_EXECUTION_FIELD,
     },
     annotations: {
       readOnlyHint: false,
