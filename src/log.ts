@@ -9,6 +9,8 @@ function errorFields(error: Error): LogFields {
     name: error.name,
     message: error.message,
     stack: error.stack,
+    // Not enumerable, so the spread misses it, and it is where `fetch failed` keeps the reason.
+    ...(error.cause !== undefined && { cause: error.cause }),
   };
 }
 
@@ -33,7 +35,13 @@ export function formatRecord(
   };
   // Head first so it leads the line, and again last so a field cannot replace it.
   const record = { ...head, ...fields, ...head };
-  return `${JSON.stringify(record, (_key, value: unknown) => (value instanceof Error ? errorFields(value) : value))}\n`;
+  try {
+    return `${JSON.stringify(record, (_key, value: unknown) => (value instanceof Error ? errorFields(value) : value))}\n`;
+  } catch (error) {
+    // A circular or `bigint` field. Logging is often the last thing an error handler does before it
+    // answers, so it must not throw: keep the record, lose the fields.
+    return `${JSON.stringify({ ...head, log_format_error: String(error) })}\n`;
+  }
 }
 
 export type Logger = Record<LogLevel, (message: string, fields?: LogFields) => void>;

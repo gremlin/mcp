@@ -19,9 +19,7 @@ export interface AccessLogContext {
   path: string;
   /** The caller's address, as rate limiting resolves it. */
   source: string;
-  /** Set once the request presents an OAuth access token. */
-  authenticated?: true;
-  /** The presented token's fingerprint, once it has one. */
+  /** The fingerprint of the OAuth access token the request presented, if any. */
   fingerprint?: string;
   /** Who the API says the user is, once the token has validated. */
   user?: ApiUser;
@@ -84,7 +82,7 @@ export function accessLogRequest(
     source: 'MCP_SERVER',
     source_version: SERVER_VERSION,
     request_headers: loggedHeaders(req),
-    ...(context.authenticated && { auth_type: 'OAUTH_TOKEN' }),
+    ...(context.fingerprint && { auth_type: 'OAUTH_TOKEN' }),
     ...(context.user
       ? { company_id: context.user.companyId, user_id: context.user.userId }
       : context.fingerprint && { credential_fingerprint: context.fingerprint }),

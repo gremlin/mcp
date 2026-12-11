@@ -937,13 +937,16 @@ describe('MCP HTTP app', () => {
       ]);
     });
 
-    it('attributes a refused request to the token it presented', async () => {
+    it('attributes a request to the token it presented, however it ends', async () => {
       harness = await startApp();
+      const presented = { auth_type: 'OAUTH_TOKEN', credential_fingerprint: credentialFingerprint(oauthCredential(TOKEN_A)) };
 
       await (await mcpRequest(harness.origin, { token: TOKEN_A, headers: { Origin: 'https://attacker.test' } })).text();
+      await (await fetch(`${harness.origin}/nope`, { headers: { Authorization: `Bearer ${TOKEN_A}` } })).text();
 
-      const [entry] = await harness.accessLogOnceWritten(1);
-      expect(entry).toMatchObject({ access_denied_reason: 'origin_rejected', auth_type: 'OAUTH_TOKEN' });
+      const [refused, missing] = await harness.accessLogOnceWritten(2);
+      expect(refused).toMatchObject({ ...presented, access_denied_reason: 'origin_rejected' });
+      expect(missing).toMatchObject({ ...presented, status_code: 404 });
     });
 
     it('never writes the token', async () => {
@@ -1094,6 +1097,24 @@ describe('exchangeForApiCredential', () => {
     expect(outcome.status).toBe('ok');
     expect(outcome).not.toHaveProperty('user');
   });
+
+  // Real time: fake timers do not drive AbortSignal.timeout.
+  it('does not wait on an API that never says who the credential belongs to', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string | URL, init: RequestInit) =>
+      String(url).endsWith('/oauth2/token')
+        ? jsonResponse({ access_token: 'exchanged', expires_in: 300 })
+        : new Promise<Response>((_resolve, reject) => {
+            // As real fetch does: an already-aborted signal, as a retry after the deadline gets, fails at once.
+            if (init.signal?.aborted) reject(init.signal.reason);
+            init.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+          }),
+    ));
+
+    const outcome = await exchangeForApiCredential(newExchanger(), DEFAULT_SERVICE_URL)(TOKEN_A);
+
+    expect(outcome.status).toBe('ok');
+    expect(outcome).not.toHaveProperty('user');
+  }, 5000);
 
   it('retries a call the API refuses with a newly exchanged token', async () => {
     let minted = 0;

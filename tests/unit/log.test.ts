@@ -45,4 +45,22 @@ describe('formatRecord', () => {
       expect(written.stack).toContain('upstream said no');
     }
   });
+
+  it("writes an error's cause", () => {
+    const error = new TypeError('fetch failed', { cause: new Error('getaddrinfo ENOTFOUND api.gremlin.com') });
+    const record = JSON.parse(formatRecord('gremlin-mcp', 'error', 'request failed', { error }, NOW));
+
+    expect(record.error.cause).toMatchObject({ message: 'getaddrinfo ENOTFOUND api.gremlin.com' });
+  });
+
+  it('still writes the record when a field cannot be serialized', () => {
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+
+    for (const fields of [{ circular }, { count: BigInt(1) }]) {
+      const record = JSON.parse(formatRecord('gremlin-mcp', 'error', 'request failed', fields, NOW));
+      expect(record).toMatchObject({ level: 'ERROR', logger: 'gremlin-mcp', message: 'request failed' });
+      expect(record.log_format_error).toEqual(expect.any(String));
+    }
+  });
 });

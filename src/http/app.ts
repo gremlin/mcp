@@ -37,6 +37,12 @@ const accessLog = logger('gremlin-mcp.access');
 const RATE_WINDOW_MS = 60 * 1000;
 
 /**
+ * How long validation waits to learn who a credential belongs to. Only the access log reads it, so
+ * a slow API must not hold up the requests waiting on the validation.
+ */
+const USER_LOOKUP_TIMEOUT_MS = 2000;
+
+/**
  * How long a validation outcome is trusted before the credential is checked again.
  *
  * <p>Not an authorization cache: every tool call is still authorized by the API on its own merits.
@@ -124,6 +130,17 @@ function originIsAcceptable(req: IncomingMessage, allowed: string[]): boolean {
   const origin = req.headers.origin;
   if (!origin) return true;
   return allowed.includes(origin);
+}
+
+/** The OAuth access token a request presented, with the fingerprint that keys per-credential state. */
+interface PresentedToken {
+  token: string;
+  fingerprint: string;
+}
+
+function presentedToken(req: IncomingMessage): PresentedToken | undefined {
+  const token = bearerTokenFrom(req.headers.authorization);
+  return token ? { token, fingerprint: credentialFingerprint(oauthCredential(token)) } : undefined;
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
@@ -229,7 +246,9 @@ export function exchangeForApiCredential(exchanger: TokenExchanger, serviceUrl: 
     // user the authorization server just accepted. Cached with the rest of the outcome, so this is
     // one call per credential per VALIDATION_TTL_MS, not one per request.
     try {
-      const self = await new GremlinApi(credential, serviceUrl).getSelf();
+      const self = await new GremlinApi(credential, serviceUrl, { cacheResponses: false }).getSelf({
+        signal: AbortSignal.timeout(USER_LOOKUP_TIMEOUT_MS),
+      });
       return { status: 'ok', credential, user: { companyId: self.company_id, userId: self.user_id } };
     } catch {
       return { status: 'ok', credential };
@@ -427,16 +446,13 @@ export function createMcpHttpApp(
     req: IncomingMessage,
     res: ServerResponse,
     context: AccessLogContext,
+    presented: PresentedToken | undefined,
   ): Promise<void> {
     const { source } = context;
     const reject = (reason: RejectionReason) => {
       context.rejection = reason;
       telemetry.rejected(reason, isTrustedSource(trustedSources, source));
     };
-
-    // Read before any check, so a refused request is still attributed to what it presented.
-    const token = bearerTokenFrom(req.headers.authorization);
-    if (token) context.authenticated = true;
 
     if (!originIsAcceptable(req, config.allowedOrigins)) {
       reject('origin_rejected');
@@ -451,7 +467,7 @@ export function createMcpHttpApp(
     // No credential at all. This is the discovery bootstrap: Claude's first request looks exactly
     // like this, and the challenge below is the only thing that tells it an authorization server
     // exists.
-    if (!token) {
+    if (!presented) {
       reject('no_token');
       sendUnauthorized(res, config.resourceUrl);
       return;
@@ -459,9 +475,7 @@ export function createMcpHttpApp(
 
     // Keyed on the client's token, so a flood of distinct junk tokens costs one exchange each
     // rather than one per request.
-    const fingerprint = credentialFingerprint(oauthCredential(token));
-    context.fingerprint = fingerprint;
-
+    const { token, fingerprint } = presented;
     const outcome = await identify(token, fingerprint, source);
     if (outcome.status === 'throttled') {
       reject('throttled_validation');
@@ -528,8 +542,14 @@ export function createMcpHttpApp(
     // Only the path is ever read. A base built from the Host header would let a malformed one throw.
     const url = new URL(req.url ?? '/', 'http://localhost');
 
+    // Read before routing, so every request is attributed to the token it presented, refused or not.
+    const presented = presentedToken(req);
+    const context: AccessLogContext = {
+      path: url.pathname,
+      source: sourceKey(req),
+      ...(presented && { fingerprint: presented.fingerprint }),
+    };
     // Health checks are the load balancer polling every few seconds, and would drown everything else.
-    const context: AccessLogContext = { path: url.pathname, source: sourceKey(req) };
     if (url.pathname !== HEALTH_PATH) {
       const startedAt = new Date();
       const startedAtMs = performance.now();
@@ -565,7 +585,7 @@ export function createMcpHttpApp(
       return;
     }
 
-    handleMcpRequest(req, res, context).catch((error: unknown) => {
+    handleMcpRequest(req, res, context, presented).catch((error: unknown) => {
       log.error('request failed', { error });
       if (!res.headersSent) {
         sendJson(res, 500, {

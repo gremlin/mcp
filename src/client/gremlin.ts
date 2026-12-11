@@ -587,9 +587,10 @@ export class GremlinApi {
     });
   }
 
-  async getSelf(): Promise<Self> {
+  async getSelf({ signal }: { signal?: AbortSignal } = {}): Promise<Self> {
     return this.jsonRequestWithRetry<Self>('users/self', {
       method: 'GET',
+      signal,
     });
   }
 
