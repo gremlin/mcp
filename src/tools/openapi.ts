@@ -179,10 +179,7 @@ function callGremlinApi(
 
     if (pathParams) {
       for (const [key, value] of Object.entries(pathParams)) {
-        resolvedPath = resolvedPath.replace(
-          new RegExp(`\\{${key}\\}`, 'g'),
-          pathSegment(`Path parameter ${key}`, value),
-        );
+        resolvedPath = resolvedPath.split(`{${key}}`).join(pathSegment(`Path parameter ${key}`, value));
       }
     }
 

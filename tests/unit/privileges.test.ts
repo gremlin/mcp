@@ -615,3 +615,24 @@ describe('API tool handlers — the input_required question', () => {
     expect(mockApi.execute).not.toHaveBeenCalled();
   });
 });
+
+describe('API tool handlers — path parameters', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  async function sentPath(path: string, pathParams: Record<string, string>) {
+    const mockApi = makeMockApi();
+    const tool = createReadGremlinApiTool(mockApi as never);
+    await callTool(tool, makeMockServer({ action: 'accept' }), { path, pathParams });
+    return mockApi.execute.mock.calls[0][1];
+  }
+
+  it('fills a placeholder whose name contains regular expression syntax', async () => {
+    expect(await sentPath('/teams/{team(id}', { 'team(id': 't-1' })).toBe('teams/t-1');
+  });
+
+  it('fills only the placeholder a key names, not others its text would match as a pattern', async () => {
+    expect(await sentPath('/teams/{teamId}', { '.+': 'other', teamId: 't-1' })).toBe('teams/t-1');
+  });
+});
