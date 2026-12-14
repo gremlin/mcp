@@ -1,5 +1,31 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`client-visible MCP surface > answers a _RUN endpoint claiming confirmExecution from a client without elicitation 1`] = `
+{
+  "id": "<request id>",
+  "jsonrpc": "2.0",
+  "result": {
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "Gremlin Inc Server",
+        "version": "<SERVER_VERSION>",
+      },
+    },
+    "content": [
+      {
+        "text": "Cannot run POST /reliability-tests/rt-1/runs: This endpoint requires the RELIABILITY_TESTS_RUN privilege(s), which can trigger live chaos experiments. It needs the user's confirmation, and this MCP client cannot show confirmation prompts (elicitation). Use an MCP client that can, or the Gremlin web app.",
+        "type": "text",
+      },
+    ],
+    "isError": true,
+    "resultType": "complete",
+    "structuredContent": {
+      "isInputError": false,
+    },
+  },
+}
+`;
+
 exports[`client-visible MCP surface > answers a _RUN endpoint from a client without elicitation 1`] = `
 {
   "id": "<request id>",
@@ -13,39 +39,15 @@ exports[`client-visible MCP surface > answers a _RUN endpoint from a client with
     },
     "content": [
       {
-        "text": "Cannot confirm execution of POST /reliability-tests/rt-1/runs: the MCP client does not support interactive prompts (elicitation). This endpoint requires the RELIABILITY_TESTS_RUN privilege(s), which can trigger live chaos experiments. Pass confirmExecution: true to bypass the prompt and proceed directly.",
+        "text": "Cannot run POST /reliability-tests/rt-1/runs: This endpoint requires the RELIABILITY_TESTS_RUN privilege(s), which can trigger live chaos experiments. It needs the user's confirmation, and this MCP client cannot show confirmation prompts (elicitation). Use an MCP client that can, or the Gremlin web app.",
         "type": "text",
       },
     ],
     "isError": true,
     "resultType": "complete",
     "structuredContent": {
-      "isInputError": true,
+      "isInputError": false,
     },
-  },
-}
-`;
-
-exports[`client-visible MCP surface > answers a _RUN endpoint with confirmExecution 1`] = `
-{
-  "id": "<request id>",
-  "jsonrpc": "2.0",
-  "result": {
-    "_meta": {
-      "io.modelcontextprotocol/serverInfo": {
-        "name": "Gremlin Inc Server",
-        "version": "<SERVER_VERSION>",
-      },
-    },
-    "content": [
-      {
-        "text": "{
-  "runId": "run-1"
-}",
-        "type": "text",
-      },
-    ],
-    "resultType": "complete",
   },
 }
 `;
@@ -761,7 +763,7 @@ exports[`client-visible MCP surface > answers tools/list 1`] = `
           "readOnlyHint": false,
           "title": "Run Reliability Test",
         },
-        "description": "Run a reliability test for a service. Use get_reliability_report to discover valid reliabilityTestId, dependencyId, and failureFlagName values for a service. You can also extract these parameters from a previous reliability test run (via get_reliability_experiments) to rerun a test. Requires the SERVICES_RUN privilege. This call may fail with HTTP 400 if a test is already running or scheduled for the service. When this happens, use get_pending_test_runs to see what is queued and wait for it to finish before retrying.",
+        "description": "Run a reliability test for a service. Use get_reliability_report to discover valid reliabilityTestId, dependencyId, and failureFlagName values for a service. You can also extract these parameters from a previous reliability test run (via get_reliability_experiments) to rerun a test. Requires the SERVICES_RUN privilege. Every run starts a live chaos experiment, so the user is asked to confirm it first. This call may fail with HTTP 400 if a test is already running or scheduled for the service. When this happens, use get_pending_test_runs to see what is queued and wait for it to finish before retrying.",
         "inputSchema": {
           "$schema": "https://json-schema.org/draft/2020-12/schema",
           "properties": {
@@ -1175,10 +1177,6 @@ exports[`client-visible MCP surface > answers tools/list 1`] = `
               },
               "type": "object",
             },
-            "confirmExecution": {
-              "description": "Set to true only when your MCP client does not support interactive prompts (elicitation). This skips the extra confirmation for endpoints that can trigger live experiments; it is not a substitute for asking the user. Verify the endpoint and parameters first.",
-              "type": "boolean",
-            },
             "path": {
               "description": "API path as shown in the OpenAPI spec, e.g. /reliability-tests/{reliabilityTestId}/runs. Leading slash is optional.",
               "type": "string",
@@ -1231,10 +1229,6 @@ exports[`client-visible MCP surface > answers tools/list 1`] = `
                 "type": "string",
               },
               "type": "object",
-            },
-            "confirmExecution": {
-              "description": "Set to true only when your MCP client does not support interactive prompts (elicitation). This skips the extra confirmation for endpoints that can trigger live experiments; it is not a substitute for asking the user. Verify the endpoint and parameters first.",
-              "type": "boolean",
             },
             "method": {
               "description": "PUT to replace the resource, PATCH to change part of it.",
@@ -1290,10 +1284,6 @@ exports[`client-visible MCP surface > answers tools/list 1`] = `
         "inputSchema": {
           "$schema": "https://json-schema.org/draft/2020-12/schema",
           "properties": {
-            "confirmExecution": {
-              "description": "Set to true only when your MCP client does not support interactive prompts (elicitation). This skips the extra confirmation for endpoints that can trigger live experiments; it is not a substitute for asking the user. Verify the endpoint and parameters first.",
-              "type": "boolean",
-            },
             "path": {
               "description": "API path as shown in the OpenAPI spec, e.g. /reliability-tests/{reliabilityTestId}/runs. Leading slash is optional.",
               "type": "string",
@@ -1361,9 +1351,6 @@ Endpoint: POST /reliability-tests/rt-1/runs",
                 "type": "boolean",
               },
             },
-            "required": [
-              "confirmed",
-            ],
             "type": "object",
           },
         },
