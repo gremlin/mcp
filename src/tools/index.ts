@@ -1,6 +1,7 @@
 import { isInputRequiredResult, McpServer } from "@modelcontextprotocol/server";
 import z from "zod";
 import { GremlinApi, GremlinApiError } from "../client/gremlin";
+import { log } from "../log";
 import { createGetCurrentTestSuiteTool, createGetPendingTestRunsTool, createGetRecentReliabilityTestsTool, createGetReliabilityExperimentTool, createGetReliabilityReportTool, createRunReliabilityTestTool } from "./reliability-management";
 import { createGetServiceDependenciesTool, createGetServiceStatusChecksTool, createListServiceRisksTool, createListServicesTool } from "./services";
 import { createGetTeamTool, createListTeamsTool } from "./teams";
@@ -102,6 +103,11 @@ export function registerTools(server: McpServer, api: GremlinApi) {
             ],
           } as any;
         } catch (error) {
+          // The model sees the message; this is the only place the server sees it. Bad arguments
+          // are the caller's problem, anything else is ours.
+          const inputError = error instanceof GremlinApiError && error.isInputError;
+          (inputError ? log.warn : log.error)('tool call failed', { tool: tool.name, error });
+
           // structuredContent is a best-effort signal for clients that read it —
           // the text block above (readable by any MCP client) remains the
           // channel that actually carries the retry guidance to the model.

@@ -1,5 +1,6 @@
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/server";
 import { GremlinApi, Self, Service, Team } from "../client/gremlin";
+import { log } from "../log";
 
 /**
  * Interface for MCP resource items
@@ -35,7 +36,7 @@ export function registerResources(server: McpServer, api: GremlinApi) {
             });
           });
         } catch (error) {
-          console.error(`Error fetching teams`, error);
+          log.warn('listing team resources failed', { error });
         }
         return { resources };
       }
@@ -83,7 +84,7 @@ export function registerResources(server: McpServer, api: GremlinApi) {
             });
           });
         } catch (error) {
-          console.error(`Error fetching services`, error);
+          log.warn('listing service resources failed', { error });
         }
 
         return { resources  };

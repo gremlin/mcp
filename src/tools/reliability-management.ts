@@ -48,7 +48,6 @@ export function createGetReliabilityExperimentTool(api: GremlinApi) {
                 }
                 return results;
             } catch (error) {
-                console.error(`Error fetching reliability report`, error);
                 throw wrapGremlinError('Failed to fetch reliability report', error);
             }
         }
@@ -76,7 +75,6 @@ export function createGetReliabilityReportTool(api: GremlinApi) {
             try {
                 return  await api.getReliabilityReport(serviceId, teamId, date);
             } catch (error) {
-                console.error(`Error fetching reliability report`, error);
                 throw wrapGremlinError('Failed to fetch reliability report', error);
             }
         }
@@ -120,7 +118,6 @@ export function createGetCurrentTestSuiteTool(api: GremlinApi) {
                 // Return only test suites that target the specified team
                 return testSuites.filter(suite => suite.targetTeamIds.includes(teamId));
             } catch (error) {
-                console.error(`Error fetching current test suite`, error);
                 throw wrapGremlinError('Failed to fetch current test suite', error);
             }
         }
@@ -190,7 +187,6 @@ export function createRunReliabilityTestTool(api: GremlinApi) {
                 }
                 return summarizeScenarioRun(result);
             } catch (error) {
-                console.error(`Error running reliability test`, error);
                 throw wrapGremlinError('Failed to run reliability test', error);
             }
         }
@@ -222,7 +218,6 @@ export function createGetPendingTestRunsTool(api: GremlinApi) {
             try {
                 return await api.getPendingTestRuns(serviceId, teamId);
             } catch (error) {
-                console.error(`Error fetching pending test runs`, error);
                 throw wrapGremlinError('Failed to fetch pending test runs', error);
             }
         }
@@ -252,7 +247,6 @@ export function createGetRecentReliabilityTestsTool(api: GremlinApi) {
             try {
                 return await api.getRecentReliabilityTests(teamId, limit, pageToken);
             } catch (error) {
-                console.error(`Error fetching recent reliability tests`, error);
                 throw wrapGremlinError('Failed to fetch recent reliability tests', error);
             }
         }

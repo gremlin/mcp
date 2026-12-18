@@ -1,4 +1,4 @@
-import { createServer, type Server } from 'node:http';
+import { createServer, request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -12,15 +12,17 @@ import {
   type ServerFactory,
   type ValidationOutcome,
 } from '../../src/http/app';
+import type { AccessLogRequest } from '../../src/http/access-log';
 import { PROTECTED_RESOURCE_PATH } from '../../src/auth/protected-resource';
 import { DEFAULT_SERVICE_URL, loadHostedConfig, type Env } from '../../src/config';
-import { authorizationHeader, delegatedCredential, oauthCredential } from '../../src/auth/credential';
+import { authorizationHeader, credentialFingerprint, delegatedCredential, oauthCredential } from '../../src/auth/credential';
 import { GremlinApi, GremlinApiError } from '../../src/client/gremlin';
 import { TokenExchanger } from '../../src/auth/token-exchange';
 import type { GremlinCredential } from '../../src/auth/credential';
 import { createGremlinMcpServer } from '../../src/server';
 import { gatedServer } from './gated-server';
 import { collectMetrics } from './metric-reader';
+import { stderrRecords } from './stderr-records';
 
 const RESOURCE = 'https://mcp.gremlin.com';
 const TOKEN_A = 'gremlin_oat_user_a';
@@ -102,7 +104,13 @@ async function startApp(
     GREMLIN_MCP_OAUTH_CLIENT_SECRET: 'test-secret',
     ...env,
   });
-  const app = createMcpHttpApp({ config: config.app, createServerForCredential: factory, validateCredential });
+  const accessLog: AccessLogRequest[] = [];
+  const app = createMcpHttpApp({
+    config: config.app,
+    createServerForCredential: factory,
+    validateCredential,
+    writeAccessLog: (entry) => accessLog.push(entry),
+  });
   const server: Server = createServer((req, res) => app.handle(req, res));
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;
@@ -110,6 +118,13 @@ async function startApp(
   return {
     app,
     origin: `http://127.0.0.1:${port}`,
+    /** The access log so far. Lines are written as responses close, which can trail the fetch. */
+    async accessLogOnceWritten(count: number) {
+      for (let i = 0; i < 100 && accessLog.length < count; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      return accessLog;
+    },
     /** Settles when the response to the next request the server receives has closed. */
     nextResponseClosed: () =>
       new Promise<void>((resolve) => server.once('request', (_req, res) => res.once('close', () => resolve()))),
@@ -146,6 +161,18 @@ function mcpRequest(
     },
     body: JSON.stringify(body),
     signal,
+  });
+}
+
+/** A GET with a request target and headers `fetch` will not send. Resolves to the status code. */
+function rawRequest(origin: string, target: string, headers: Record<string, string> = {}): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const req = request(origin, { path: target, headers }, (res) => {
+      res.resume();
+      res.on('end', () => resolve(res.statusCode ?? 0));
+    });
+    req.on('error', reject);
+    req.end();
   });
 }
 
@@ -337,9 +364,11 @@ describe('MCP HTTP app', () => {
     try {
       const body = { ...INITIALIZE, params: { ...INITIALIZE.params, protocolVersion: 'x'.repeat(100_000) } };
       expect((await mcpRequest(harness.origin, { token: TOKEN_A, body })).status).toBe(400);
-      const lines = write.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith('MCP handler:'));
-      expect(lines.length).toBeGreaterThan(0);
-      expect(Math.max(...lines.map((line) => line.length))).toBeLessThan(1100);
+      const reasons = stderrRecords(write)
+        .filter(({ message }) => message === 'MCP handler error')
+        .map(({ reason }) => String(reason));
+      expect(reasons.length).toBeGreaterThan(0);
+      expect(Math.max(...reasons.map((reason) => reason.length))).toBeLessThanOrEqual(1024);
     } finally {
       write.mockRestore();
     }
@@ -844,6 +873,148 @@ describe('MCP HTTP app', () => {
    * Pins the HTTP a client receives: status, the headers a client reads, and the raw body. A diff
    * here is a compatibility change to review, not a fixture to regenerate.
    */
+  describe('access log', () => {
+    /** Validates every token as the same known user, the way the real validator does. */
+    const knownUser: CredentialValidator = async () => ({
+      ...ok('company-1:user-1'),
+      user: { companyId: 'company-1', userId: 'user-1' },
+    });
+
+    it('attributes each request to its caller and user', async () => {
+      harness = await startApp(undefined, knownUser);
+
+      await (await mcpRequest(harness.origin, {
+        token: TOKEN_A,
+        headers: { 'X-Forwarded-For': '203.0.113.9', 'User-Agent': 'probe/1.0' },
+      })).text();
+
+      const [entry] = await harness.accessLogOnceWritten(1);
+      expect(entry).toMatchObject({
+        method: 'POST',
+        path: '/mcp',
+        status_code: 200,
+        source: 'MCP_SERVER',
+        auth_type: 'OAUTH_TOKEN',
+        company_id: 'company-1',
+        user_id: 'user-1',
+        remote_address: '203.0.113.9',
+        request_headers: { 'user-agent': ['probe/1.0'], 'x-forwarded-for': ['203.0.113.9'] },
+      });
+      expect(entry.latency).toBeGreaterThanOrEqual(0);
+      expect(Date.parse(entry.start_time)).not.toBeNaN();
+      expect(entry).not.toHaveProperty('aborted');
+      expect(entry).not.toHaveProperty('access_denied_reason');
+      expect(entry).not.toHaveProperty('credential_fingerprint');
+    });
+
+    it('falls back to the credential fingerprint when the API cannot say who the user is', async () => {
+      harness = await startApp();
+
+      await (await mcpRequest(harness.origin, { token: TOKEN_A })).text();
+
+      const [entry] = await harness.accessLogOnceWritten(1);
+      expect(entry).toMatchObject({ credential_fingerprint: credentialFingerprint(oauthCredential(TOKEN_A)) });
+      expect(entry).not.toHaveProperty('company_id');
+    });
+
+    it('records why a request was refused', async () => {
+      harness = await startApp(undefined, async () => ({ status: 'invalid' }));
+
+      await (await mcpRequest(harness.origin, {})).text();
+      await (await mcpRequest(harness.origin, { token: TOKEN_A })).text();
+
+      const entries = await harness.accessLogOnceWritten(2);
+      expect(
+        entries.map(({ status_code, access_denied_reason, auth_type, company_id }) => ({
+          status_code,
+          access_denied_reason,
+          auth_type,
+          company_id,
+        })),
+      ).toEqual([
+        { status_code: 401, access_denied_reason: 'no_token', auth_type: undefined, company_id: undefined },
+        { status_code: 401, access_denied_reason: 'invalid_token', auth_type: 'OAUTH_TOKEN', company_id: undefined },
+      ]);
+    });
+
+    it('attributes a request to the token it presented, however it ends', async () => {
+      harness = await startApp();
+      const presented = { auth_type: 'OAUTH_TOKEN', credential_fingerprint: credentialFingerprint(oauthCredential(TOKEN_A)) };
+
+      await (await mcpRequest(harness.origin, { token: TOKEN_A, headers: { Origin: 'https://attacker.test' } })).text();
+      await (await fetch(`${harness.origin}/nope`, { headers: { Authorization: `Bearer ${TOKEN_A}` } })).text();
+
+      const [refused, missing] = await harness.accessLogOnceWritten(2);
+      expect(refused).toMatchObject({ ...presented, access_denied_reason: 'origin_rejected' });
+      expect(missing).toMatchObject({ ...presented, status_code: 404 });
+    });
+
+    it('never writes the token', async () => {
+      harness = await startApp(undefined, async () => ({ status: 'invalid' }));
+
+      await (await fetch(`${harness.origin}/mcp?access_token=${TOKEN_B}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${TOKEN_A}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(LIST_TOOLS),
+      })).text();
+
+      const [entry] = await harness.accessLogOnceWritten(1);
+      expect(entry.path).toBe('/mcp');
+      expect(JSON.stringify(entry)).not.toContain(TOKEN_A);
+      expect(JSON.stringify(entry)).not.toContain(TOKEN_B);
+    });
+
+    it('logs the routed path, not credentials in an absolute-form target', async () => {
+      harness = await startApp();
+
+      const status = await rawRequest(harness.origin, 'http://user:secret@example.test/nope?q=1');
+
+      const [entry] = await harness.accessLogOnceWritten(1);
+      expect(status).toBe(404);
+      expect(entry.path).toBe('/nope');
+      expect(JSON.stringify(entry)).not.toContain('secret');
+    });
+
+    it('survives a malformed Host header', async () => {
+      harness = await startApp();
+
+      const status = await rawRequest(harness.origin, '/nope', { Host: '[::1' });
+
+      expect(status).toBe(404);
+      expect(await rawRequest(harness.origin, '/nope')).toBe(404);
+    });
+
+    it('marks a response the client hung up on', async () => {
+      const gated = gatedServer();
+      harness = await startApp(() => gated.server);
+
+      const aborter = new AbortController();
+      const closed = harness.nextResponseClosed();
+      const call = mcpRequest(harness.origin, { token: TOKEN_A, body: callTool(2, 'wait'), signal: aborter.signal });
+      await gated.started;
+      aborter.abort();
+      await call.catch(() => undefined);
+      // Released only once the server has seen the client go, or the tool can win the race.
+      await closed;
+      gated.release();
+
+      const [entry] = await harness.accessLogOnceWritten(1);
+      expect(entry).toMatchObject({ aborted: true });
+    });
+
+    it('leaves health checks out', async () => {
+      harness = await startApp();
+
+      await (await fetch(`${harness.origin}/healthz`)).text();
+      await (await fetch(`${harness.origin}/nope`)).text();
+
+      const entries = await harness.accessLogOnceWritten(1);
+      expect(entries.map(({ path, status_code, remote_address }) => ({ path, status_code, remote_address }))).toEqual([
+        { path: '/nope', status_code: 404, remote_address: 'unattributed' },
+      ]);
+    });
+  });
+
   describe('HTTP framing', () => {
     const FRAMING_HEADERS = ['content-type', 'cache-control', 'allow', 'mcp-session-id'];
 
@@ -884,9 +1055,66 @@ describe('MCP HTTP app', () => {
 });
 
 describe('exchangeForApiCredential', () => {
+  const SELF = { company_id: 'company-1', user_id: 'user-1' };
+
+  const jsonResponse = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+  const newExchanger = () =>
+    new TokenExchanger({
+      tokenEndpoint: 'https://api.gremlin.com/v1/oauth2/token',
+      clientId: 'gremlin_oid_mcp',
+      clientSecret: 'shhh',
+      targetResource: 'https://api.gremlin.com',
+    });
+
+  /** An authorization server that exchanges any token, and an API answering `users/self` as given. */
+  function stubUpstream(self: () => Response) {
+    vi.stubGlobal('fetch', vi.fn(async (url: string | URL) =>
+      String(url).endsWith('/oauth2/token')
+        ? jsonResponse({ access_token: 'exchanged', expires_in: 300 })
+        : self(),
+    ));
+  }
+
   afterEach(() => {
     vi.unstubAllGlobals();
   });
+
+  it('says who the credential belongs to', async () => {
+    stubUpstream(() => jsonResponse(SELF));
+
+    const outcome = await exchangeForApiCredential(newExchanger(), DEFAULT_SERVICE_URL)(TOKEN_A);
+
+    expect(outcome).toMatchObject({ status: 'ok', user: { companyId: 'company-1', userId: 'user-1' } });
+  });
+
+  it('accepts the credential when the API cannot say who it belongs to', async () => {
+    stubUpstream(() => jsonResponse({ message: 'nope' }, 403));
+
+    const outcome = await exchangeForApiCredential(newExchanger(), DEFAULT_SERVICE_URL)(TOKEN_A);
+
+    expect(outcome.status).toBe('ok');
+    expect(outcome).not.toHaveProperty('user');
+  });
+
+  // Real time: fake timers do not drive AbortSignal.timeout.
+  it('does not wait on an API that never says who the credential belongs to', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string | URL, init: RequestInit) =>
+      String(url).endsWith('/oauth2/token')
+        ? jsonResponse({ access_token: 'exchanged', expires_in: 300 })
+        : new Promise<Response>((_resolve, reject) => {
+            // As real fetch does: an already-aborted signal, as a retry after the deadline gets, fails at once.
+            if (init.signal?.aborted) reject(init.signal.reason);
+            init.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+          }),
+    ));
+
+    const outcome = await exchangeForApiCredential(newExchanger(), DEFAULT_SERVICE_URL)(TOKEN_A);
+
+    expect(outcome.status).toBe('ok');
+    expect(outcome).not.toHaveProperty('user');
+  }, 5000);
 
   it('retries a call the API refuses with a newly exchanged token', async () => {
     let minted = 0;
@@ -896,20 +1124,14 @@ describe('exchangeForApiCredential', () => {
         minted++;
         return new Response(JSON.stringify({ access_token: `exchanged-${minted}`, expires_in: 300 }), { status: 200 });
       }
+      if (String(url).endsWith('/users/self')) return jsonResponse(SELF);
       const authorization = (init.headers as Record<string, string>)['Authorization']!;
       presented.push(authorization);
       return authorization === 'Bearer exchanged-1'
         ? new Response('', { status: 401 })
         : new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } });
     }));
-    const exchanger = new TokenExchanger({
-      tokenEndpoint: 'https://api.gremlin.com/v1/oauth2/token',
-      clientId: 'gremlin_oid_mcp',
-      clientSecret: 'shhh',
-      targetResource: 'https://api.gremlin.com',
-    });
-
-    const outcome = await exchangeForApiCredential(exchanger)(TOKEN_A);
+    const outcome = await exchangeForApiCredential(newExchanger(), DEFAULT_SERVICE_URL)(TOKEN_A);
     if (outcome.status !== 'ok') throw new Error(`validation failed: ${outcome.status}`);
     const result = await new GremlinApi(outcome.credential, DEFAULT_SERVICE_URL).execute('GET', 'services/abc-123');
 

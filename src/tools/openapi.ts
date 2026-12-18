@@ -9,6 +9,7 @@ import {
 } from '../client/gremlin';
 import { assessImpact, type Impact } from '../openapi/impact';
 import { getSpec, searchSpec } from '../openapi/spec-loader';
+import { log } from '../log';
 import { confirmBeforeRunning, type CallContext } from './confirmation';
 
 export type { CallContext } from './confirmation';
@@ -204,9 +205,7 @@ function callGremlinApi(
       assessment = assessImpact(spec, method, request.path, body);
     } catch (err) {
       assessment = { kind: method === 'GET' ? 'none' : 'specUnavailable' };
-      console.error(
-        `Warning: could not load spec to check permissions for ${endpoint}: ${err instanceof Error ? err.message : String(err)}`,
-      );
+      log.warn('could not load spec to check permissions', { endpoint, error: err });
     }
 
     const question = confirmBeforeRunning(ctx, {

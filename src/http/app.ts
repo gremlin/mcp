@@ -17,10 +17,12 @@ import {
   buildProtectedResourceMetadata,
   PROTECTED_RESOURCE_PATH,
 } from '../auth/protected-resource';
-import { GremlinApiError } from '../client/gremlin';
+import { GremlinApi, GremlinApiError } from '../client/gremlin';
+import { log, logger } from '../log';
 import { createMcpMetrics, type RejectionReason } from '../metrics';
 import { createGremlinMcpServer } from '../server';
 import { isRegisteredTool } from '../tools/index';
+import { accessLogRequest, type AccessLogContext, type AccessLogRequest } from './access-log';
 import { isTrustedSource, SourceRateLimiter } from './source-limits';
 
 import type { HttpAppConfig } from '../config';
@@ -30,7 +32,15 @@ import type { McpServer } from '@modelcontextprotocol/server';
 const MCP_PATH = '/mcp';
 const HEALTH_PATH = '/healthz';
 
+const accessLog = logger('gremlin-mcp.access');
+
 const RATE_WINDOW_MS = 60 * 1000;
+
+/**
+ * How long validation waits to learn who a credential belongs to. Only the access log reads it, so
+ * a slow API must not hold up the requests waiting on the validation.
+ */
+const USER_LOOKUP_TIMEOUT_MS = 2000;
 
 /**
  * How long a validation outcome is trusted before the credential is checked again.
@@ -122,6 +132,17 @@ function originIsAcceptable(req: IncomingMessage, allowed: string[]): boolean {
   return allowed.includes(origin);
 }
 
+/** The OAuth access token a request presented, with the fingerprint that keys per-credential state. */
+interface PresentedToken {
+  token: string;
+  fingerprint: string;
+}
+
+function presentedToken(req: IncomingMessage): PresentedToken | undefined {
+  const token = bearerTokenFrom(req.headers.authorization);
+  return token ? { token, fingerprint: credentialFingerprint(oauthCredential(token)) } : undefined;
+}
+
 function sendJson(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
   const payload = JSON.stringify(body);
   res.writeHead(status, {
@@ -175,19 +196,29 @@ export type ServerFactory = (credential: GremlinCredential) => McpServer;
 export type CredentialValidator = (accessToken: string) => Promise<ValidationOutcome>;
 
 export type ValidationOutcome =
-  | { status: 'ok'; credential: GremlinCredential }
+  | {
+      status: 'ok';
+      credential: GremlinCredential;
+      /** Who the API says the user is, for the access log. Absent when it could not say. */
+      user?: ApiUser;
+    }
   | { status: 'invalid' }
   | { status: 'forbidden' }
   | { status: 'unavailable' };
 
+export interface ApiUser {
+  companyId: string;
+  userId: string;
+}
+
 /**
- * Exchanges the client's token for one of our own.
+ * Exchanges the client's token for one of our own, then asks who it belongs to.
  *
  * <p>The exchange is the validation: the authorization server refuses a token that is expired,
  * revoked, or minted elsewhere, so success is proof of all three without ever *using* the client's
  * credential.
  */
-export function exchangeForApiCredential(exchanger: TokenExchanger): CredentialValidator {
+export function exchangeForApiCredential(exchanger: TokenExchanger, serviceUrl: string): CredentialValidator {
   return async (accessToken) => {
     const exchanged = await exchanger.exchange(accessToken);
     if (!exchanged.ok) {
@@ -210,7 +241,18 @@ export function exchangeForApiCredential(exchanger: TokenExchanger): CredentialV
       }
       return current.accessToken;
     });
-    return { status: 'ok', credential };
+
+    // Only the access log reads who this is, so failing to find out is not a reason to refuse a
+    // user the authorization server just accepted. Cached with the rest of the outcome, so this is
+    // one call per credential per VALIDATION_TTL_MS, not one per request.
+    try {
+      const self = await new GremlinApi(credential, serviceUrl, { cacheResponses: false }).getSelf({
+        signal: AbortSignal.timeout(USER_LOOKUP_TIMEOUT_MS),
+      });
+      return { status: 'ok', credential, user: { companyId: self.company_id, userId: self.user_id } };
+    } catch {
+      return { status: 'ok', credential };
+    }
   };
 }
 
@@ -261,12 +303,16 @@ export function createMcpHttpApp(
       createGremlinMcpServer(credential, config.serviceUrl, { perRequest: true }),
     validateCredential,
     reapCredentialCaches = () => {},
+    writeAccessLog = (request) =>
+      accessLog.info(`${request.method} ${request.path} ${request.status_code}`, { request }),
   }: {
     config: HttpAppConfig;
     createServerForCredential?: ServerFactory;
     validateCredential: CredentialValidator;
     /** Swept on the same tick as the validation cache; see {@link TokenExchanger.reapExpired}. */
     reapCredentialCaches?: () => void;
+    /** One call per request when its response closes. Injectable so tests can read the lines. */
+    writeAccessLog?: (request: AccessLogRequest) => void;
   },
 ): McpHttpApp {
   const telemetry = createMcpMetrics('http');
@@ -296,9 +342,8 @@ export function createMcpHttpApp(
   // revisions served. Those are reported here too, one line each, since every 2025 client sends one.
   const mcp = createMcpHandler(({ authInfo }) => createServerForCredential(credentialOf(authInfo)), {
     legacy: 'reject',
-    // Quoted, since the message can carry text from the request, and cut short, since that text
-    // can be most of a 4 MiB body.
-    onerror: (error) => process.stderr.write(`MCP handler: ${JSON.stringify(error.message.slice(0, 1024))}\n`),
+    // Cut short, since the message can carry most of a 4 MiB request body.
+    onerror: (error) => log.warn('MCP handler error', { reason: error.message.slice(0, 1024) }),
   });
 
   const serveMcp = toNodeHandler(
@@ -326,7 +371,7 @@ export function createMcpHttpApp(
       },
     },
     {
-      onerror: (error) => process.stderr.write(`MCP request failed: ${JSON.stringify(error.stack ?? error.message)}\n`),
+      onerror: (error) => log.error('MCP request failed', { error }),
     },
   );
 
@@ -397,10 +442,17 @@ export function createMcpHttpApp(
     }
   }
 
-  async function handleMcpRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const source = sourceKey(req);
-    const reject = (reason: RejectionReason) =>
+  async function handleMcpRequest(
+    req: IncomingMessage,
+    res: ServerResponse,
+    context: AccessLogContext,
+    presented: PresentedToken | undefined,
+  ): Promise<void> {
+    const { source } = context;
+    const reject = (reason: RejectionReason) => {
+      context.rejection = reason;
       telemetry.rejected(reason, isTrustedSource(trustedSources, source));
+    };
 
     if (!originIsAcceptable(req, config.allowedOrigins)) {
       reject('origin_rejected');
@@ -412,12 +464,10 @@ export function createMcpHttpApp(
       return;
     }
 
-    const token = bearerTokenFrom(req.headers.authorization);
-
     // No credential at all. This is the discovery bootstrap: Claude's first request looks exactly
     // like this, and the challenge below is the only thing that tells it an authorization server
     // exists.
-    if (!token) {
+    if (!presented) {
       reject('no_token');
       sendUnauthorized(res, config.resourceUrl);
       return;
@@ -425,8 +475,7 @@ export function createMcpHttpApp(
 
     // Keyed on the client's token, so a flood of distinct junk tokens costs one exchange each
     // rather than one per request.
-    const fingerprint = credentialFingerprint(oauthCredential(token));
-
+    const { token, fingerprint } = presented;
     const outcome = await identify(token, fingerprint, source);
     if (outcome.status === 'throttled') {
       reject('throttled_validation');
@@ -472,6 +521,7 @@ export function createMcpHttpApp(
       });
       return;
     }
+    context.user = outcome.user;
     // Read by the server factory, which builds a server and API client bound to this user alone --
     // see createGremlinMcpServer for why sharing either across users cannot be done safely.
     (req as IncomingMessage & { auth?: AuthInfo }).auth = {
@@ -489,7 +539,25 @@ export function createMcpHttpApp(
   }
 
   function handle(req: IncomingMessage, res: ServerResponse): void {
-    const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+    // Only the path is ever read. A base built from the Host header would let a malformed one throw.
+    const url = new URL(req.url ?? '/', 'http://localhost');
+
+    // Read before routing, so every request is attributed to the token it presented, refused or not.
+    const presented = presentedToken(req);
+    const context: AccessLogContext = {
+      path: url.pathname,
+      source: sourceKey(req),
+      ...(presented && { fingerprint: presented.fingerprint }),
+    };
+    // Health checks are the load balancer polling every few seconds, and would drown everything else.
+    if (url.pathname !== HEALTH_PATH) {
+      const startedAt = new Date();
+      const startedAtMs = performance.now();
+      // `close` rather than `finish`, so a client hanging up on a stream still gets a record.
+      res.once('close', () =>
+        writeAccessLog(accessLogRequest(req, res, context, startedAt, performance.now() - startedAtMs)),
+      );
+    }
 
     // Public by definition and fetched cross-origin: this document is how a client finds out how
     // to authenticate, so requiring authentication to read it would be circular.
@@ -517,10 +585,8 @@ export function createMcpHttpApp(
       return;
     }
 
-    handleMcpRequest(req, res).catch((error: unknown) => {
-      process.stderr.write(
-        `MCP request failed: ${error instanceof Error ? error.stack : String(error)}\n`,
-      );
+    handleMcpRequest(req, res, context, presented).catch((error: unknown) => {
+      log.error('request failed', { error });
       if (!res.headersSent) {
         sendJson(res, 500, {
           jsonrpc: '2.0',

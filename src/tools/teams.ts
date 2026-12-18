@@ -19,7 +19,6 @@ export function createListTeamsTool(api: GremlinApi) {
             try {
                 return (await api.listTeams()).map(summarizeTeam);
             } catch (error) {
-                console.error(`Error fetching teams`, error);
                 throw wrapGremlinError('Failed to fetch teams', error);
             }
         }
