@@ -1,0 +1,14 @@
+{
+  "name": "gremlin",
+  "displayName": "Gremlin",
+  "version": "4.0.0",
+  "description": "Review your services' reliability in Gremlin, find their risks and failing tests, and run reliability tests from a conversation, with your confirmation before any test starts.",
+  "author": {
+    "name": "Gremlin",
+    "url": "https://www.gremlin.com"
+  },
+  "homepage": "https://github.com/gremlin/mcp",
+  "repository": "https://github.com/gremlin/mcp",
+  "privacyPolicyUrl": "https://www.gremlin.com/privacy",
+  "license": "Apache-2.0"
+}

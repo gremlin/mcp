@@ -223,7 +223,7 @@ describe('client-visible MCP surface', () => {
     ['an unknown tool', 'tools/call', { name: 'no_such_tool', arguments: {} }],
     ['a _RUN endpoint from a client without elicitation', 'tools/call', RUN_TEST],
     [
-      'a _RUN endpoint with confirmExecution',
+      'a _RUN endpoint claiming confirmExecution from a client without elicitation',
       'tools/call',
       { ...RUN_TEST, arguments: { ...RUN_TEST.arguments, confirmExecution: true } },
     ],

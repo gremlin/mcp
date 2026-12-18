@@ -51,7 +51,12 @@ describe.skipIf(SKIP)('MCP server integration', () => {
     });
 
     // The server serves protocol revision 2026-07-28 only.
-    client = new Client({ name: 'integration-test', version: '1.0.0' }, { versionNegotiation: { mode: { pin: '2026-07-28' } } });
+    client = new Client(
+      { name: 'integration-test', version: '1.0.0' },
+      { capabilities: { elicitation: { form: {} } }, versionNegotiation: { mode: { pin: '2026-07-28' } } },
+    );
+    // Stands in for the user: the only confirmation the server accepts is an answered prompt.
+    client.setRequestHandler('elicitation/create', async () => ({ action: 'accept', content: { confirmed: true } }));
     await client.connect(transport);
   }, 15000);
 
