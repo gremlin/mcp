@@ -266,6 +266,24 @@ export function assertRequiredParams(isValid: boolean, message: string): void {
   throw new GremlinApiError(message, { isInputError: true });
 }
 
+/**
+ * A caller-supplied ID as one path segment. Encoded so a `/`, `?` or `#` in it stays inside the
+ * segment, and refused as `.` or `..`, which encoding leaves alone and the URL parser would resolve
+ * into a different route. Also refused when it cannot be encoded at all: an unpaired UTF-16
+ * surrogate, which a JSON string can carry, makes encodeURIComponent throw a bare URIError.
+ */
+export function pathSegment(name: string, value: string): string {
+  assertRequiredParams(value !== '.' && value !== '..', `${name} cannot be "${value}".`);
+  try {
+    return encodeURIComponent(value);
+  } catch {
+    throw new GremlinApiError(
+      `${name} cannot be encoded as a URL path segment: it contains an unpaired surrogate.`,
+      { isInputError: true },
+    );
+  }
+}
+
 function toRequestUrl(serviceUrl: string, path: string): URL {
   return new URL(`${serviceUrl}/${path}`);
 }
@@ -388,7 +406,7 @@ export class GremlinApi {
   async getTeam(teamId: string): Promise<Team> {
     assertRequiredParams(Boolean(teamId), 'teamId is required to fetch the team details.');
     // The endpoint is `teams/{teamIdOrName}` and returns an array, even for an ID.
-    const [team] = await this.jsonRequestWithRetry<Team[]>(`teams/${encodeURIComponent(teamId)}`, {
+    const [team] = await this.jsonRequestWithRetry<Team[]>(`teams/${pathSegment('teamId', teamId)}`, {
       method: 'GET',
     });
     if (!team) {
@@ -415,7 +433,7 @@ export class GremlinApi {
       params.date = date;
     }
 
-    return this.jsonRequestWithRetry<ReliabilityReport>(`policies/${serviceId}/reliability-report`, {
+    return this.jsonRequestWithRetry<ReliabilityReport>(`policies/${pathSegment('serviceId', serviceId)}/reliability-report`, {
       method: 'GET',
       params,
     });
@@ -427,7 +445,7 @@ export class GremlinApi {
       'Both serviceId and teamId are required to fetch the service dependencies.',
     );
 
-    return this.jsonRequestWithRetry<ReliabilityReport>(`services/${serviceId}/dependencies`, {
+    return this.jsonRequestWithRetry<ReliabilityReport>(`services/${pathSegment('serviceId', serviceId)}/dependencies`, {
       method: 'GET',
       params: { teamId },
     });
@@ -438,7 +456,7 @@ export class GremlinApi {
       Boolean(serviceId) && Boolean(teamId),
       'Both serviceId and teamId are required to fetch the service status checks.',
     );
-    return this.jsonRequestWithRetry<ReliabilityReport>(`services/${serviceId}/status-checks`, {
+    return this.jsonRequestWithRetry<ReliabilityReport>(`services/${pathSegment('serviceId', serviceId)}/status-checks`, {
       method: 'GET',
       params: { teamId },
     });
@@ -449,7 +467,7 @@ export class GremlinApi {
       Boolean(serviceId) && Boolean(teamId),
       'Both serviceId and teamId are required to fetch the service risks.',
     );
-    return this.jsonRequestWithRetry<ReliabilityReport>(`services/${serviceId}/risk-summary`, {
+    return this.jsonRequestWithRetry<ReliabilityReport>(`services/${pathSegment('serviceId', serviceId)}/risk-summary`, {
       method: 'GET',
       params: { teamId },
     });
@@ -491,7 +509,9 @@ export class GremlinApi {
 
     // The plain run endpoints refuse OAuth tokens (run graphs carry unmasked status-check
     // credentials). The /delegate twins mask them and accept both OAuth and API keys.
-    const path = testId ? `reliability-tests/${testId}/runs/delegate` : `reliability-tests/runs/delegate`;
+    const path = testId
+      ? `reliability-tests/${pathSegment('testId', testId)}/runs/delegate`
+      : `reliability-tests/runs/delegate`;
 
     return this.jsonRequestWithRetry<Page<ReliabilityTestRun> | ReliabilityTestRun>(path, {
       method: 'GET',
@@ -511,7 +531,7 @@ export class GremlinApi {
 
     // /delegate for the same reason as getReliabilityExperiment.
     return this.jsonRequestWithRetry<ReliabilityTestRun>(
-      `reliability-tests/${reliabilityTestId}/runs/delegate`,
+      `reliability-tests/${pathSegment('reliabilityTestId', reliabilityTestId)}/runs/delegate`,
       {
         method: 'POST',
         params: { teamId },
@@ -540,7 +560,7 @@ export class GremlinApi {
   }
 
   async getService(serviceId: string, teamId: string): Promise<Page<Service>> {
-    return this.jsonRequestWithRetry<Page<Service>>(`services/${serviceId}`, {
+    return this.jsonRequestWithRetry<Page<Service>>(`services/${pathSegment('serviceId', serviceId)}`, {
       method: 'GET',
       params: { teamId },
     });
@@ -599,7 +619,7 @@ export class GremlinApi {
       Boolean(containerId) && Boolean(teamId),
       'Both containerId and teamId are required to fetch a container.',
     );
-    return this.jsonRequestWithRetry<ContainerSummary>(`containers/${encodeURIComponent(containerId)}`, {
+    return this.jsonRequestWithRetry<ContainerSummary>(`containers/${pathSegment('containerId', containerId)}`, {
       method: 'GET',
       params: { teamId },
     });
